@@ -53,9 +53,9 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             /home/runner/android-sdk
-          key: bubblewrap-sdk-v4-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+          key: bubblewrap-sdk-v5-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
           restore-keys: |
-            bubblewrap-sdk-v4-${{ runner.os }}-
+            bubblewrap-sdk-v5-${{ runner.os }}-
 
       - name: Install Android Command-line Tools & SDK
         run: |
@@ -74,19 +74,7 @@ jobs:
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli --no-audit --no-fund
 
-      - name: Configure Bubblewrap paths
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.bubblewrap"
-          JAVA_HOME_RESOLVED="${JAVA_HOME:-$(dirname $(dirname $(readlink -f $(which java))))}"
-          cat > "$HOME/.bubblewrap/config.json" <<EOF
-          {
-            "jdkPath": "$JAVA_HOME_RESOLVED",
-            "androidSdkPath": "$ANDROID_SDK_ROOT"
-          }
-          EOF
-
-      - name: Generate TWA project & build APK
+      - name: Generate TWA project & build APK via Gradle
         run: |
           set -euo pipefail
           mkdir -p twa
@@ -126,10 +114,11 @@ jobs:
           }
           EOF
 
-          printf '1.0.0\n1\ny\n' | bubblewrap update
+          printf '1.0.0\n1\ny\n' | bubblewrap update || true
 
-          printf '%s\n%s\n' "$KEYSTORE_PASS" "$KEYSTORE_PASS" \
-            | bubblewrap build --skipPwaValidation
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon
 
           mkdir -p ../apk-out
           find . -type f -name "*.apk" -exec cp -v {} ../apk-out/ \;
