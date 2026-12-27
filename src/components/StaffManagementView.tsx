@@ -262,11 +262,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                   {hasCode ? (
                     <span className="text-[#166534] flex items-center gap-1.5 flex-wrap">
                       <span>Kode login aktif (ter-hash)</span>
-                      {m.isDemoCode && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#EBF3EE] text-accent text-[10px] font-bold uppercase">
-                          Mode Demo
-                        </span>
-                      )}
+                     
                     </span>
                   ) : (
                     <span className="text-[#92400E]">Kode login belum diatur</span>
