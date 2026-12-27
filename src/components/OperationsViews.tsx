@@ -1938,53 +1938,7 @@ export const OperationsViews: React.FC<OperationsViewsProps> = ({
             </div>
           </div>
 
-          {/* Mode Demo & Kode Staf Awal */}
-          <div className="bg-white rounded-2xl border border-[#E4E6E2] p-5 flex flex-wrap items-center justify-between gap-4 text-[13px]">
-            <div className="space-y-1 max-w-xl">
-              <div className="flex items-center gap-2 font-bold text-[15px]">
-                <span>Mode Demo & Kode Staf Awal</span>
-                <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                    state.settings.demoModeEnabled !== false
-                      ? 'bg-[#EBF3EE] text-accent'
-                      : 'bg-[#EEF0EC] text-[#565E59]'
-                  }`}
-                >
-                  {state.settings.demoModeEnabled !== false ? 'Aktif' : 'Nonaktif'}
-                </span>
-              </div>
-              <p className="text-[12px] text-[#565E59]">
-                Kode demo (hash SHA-256) memudahkan presentasi klien. Saat mulai operasional nyata, hapus kode demo lalu atur kode unik tiap staf di menu <strong>Staf & Akses</strong>.
-              </p>
-              <p className="text-[11px] text-[#7A827D] tabular-nums">
-                Staf yang masih memakai kode demo:{' '}
-                <strong>{state.staff.filter((s) => s.isDemoCode && s.accessCodeHash).length}</strong> akun
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  onClearDemoCodes();
-                  flash('Kode demo dihapus dan Mode Demo dinonaktifkan.');
-                }}
-                className="min-h-[40px] px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] font-semibold text-[12px]"
-              >
-                Hapus Kode Demo
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onRestoreDemoCodes();
-                  flash('Mode Demo diaktifkan (hash demo diisi ke akun bawaan tanpa kode kustom).');
-                }}
-                className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D8D1] bg-[#F6F7F5] text-[#141715] font-semibold text-[12px]"
-              >
-                Aktifkan Mode Demo
-              </button>
-            </div>
-          </div>
-
+          
           {/* Data & Backup — Bersihkan Data Transaksi Dummy / Reset Operasional (Owner Only) */}
           <div className="bg-white rounded-2xl border border-[#E4E6E2] p-5 space-y-4 text-[13px]">
             <div className="flex flex-wrap items-start justify-between gap-3">
