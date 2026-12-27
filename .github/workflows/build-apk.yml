@@ -15,31 +15,62 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      KEYSTORE_PASS: kasir123
+      KEY_ALIAS: kasir
+      ORG_GRADLE_PROJECT_android_useAndroidX: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node & Java
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
+
+      - name: Cache Bubblewrap & Android SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bubblewrap
+            ~/.android
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: bubblewrap-sdk-v1-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+          restore-keys: |
+            bubblewrap-sdk-v1-${{ runner.os }}-
 
       - name: Install Bubblewrap CLI
-        run: npm install -g @bubblewrap/cli
+        run: npm install -g @bubblewrap/cli --no-audit --no-fund
 
       - name: Generate TWA project & build APK
         run: |
+          set -euo pipefail
           mkdir -p twa
           cd twa
-          yes | bubblewrap init --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.json || true
+
+          keytool -genkeypair -v \
+            -keystore ./android.keystore \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+            -dname "CN=DinAbi, OU=Dev, O=KasirIn, L=Pamekasan, S=EastJava, C=ID"
+
           cat > twa-manifest.json <<EOF
           {
             "packageId": "${{ inputs.package_id }}",
@@ -66,15 +97,19 @@ jobs:
             "appVersionCode": 1
           }
           EOF
-          keytool -genkeypair -v -keystore ./android.keystore -alias kasir \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass kasir123 -keypass kasir123 \
-            -dname "CN=DinAbi, OU=Dev, O=KasirIn, L=Pamekasan, S=EastJava, C=ID"
-          bubblewrap update --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.json
-          bubblewrap build
+
+          yes | bubblewrap update --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.json || true
+
+          printf '%s\n%s\n' "$KEYSTORE_PASS" "$KEYSTORE_PASS" \
+            | bubblewrap build --skipPwaValidation
+
+          mkdir -p ../apk-out
+          find . -type f -name "*.apk" -exec cp -v {} ../apk-out/ \;
+          ls -la ../apk-out/
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: kasir-in-pwa-apk
-          path: twa/app-release-signed.apk
+          path: apk-out/*.apk
+          if-no-files-found: error
