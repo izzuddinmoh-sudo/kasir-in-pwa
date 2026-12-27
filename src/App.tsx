@@ -28,6 +28,11 @@ import type {
 import { createInitialState, normalizeLoadedState } from './lib/seed';
 import { clearOfflineQueue, getOfflineQueue, loadAppState, saveAppState } from './lib/db';
 import { flushOfflineQueue, queueTenantMutation } from './lib/firebase';
+import {
+  subscribeTakeItLabOrders,
+  confirmTakeItLabOrderAndStamp,
+  type TakeItLabOrder,
+} from './lib/takeItLabBridge';
 import { DEMO_STAFF_CREDENTIALS, updateOwnerPin } from './lib/security';
 import {
   buildOrderNumber,
@@ -128,6 +133,12 @@ export default function App() {
   const [cashierTab, setCashierTab] = useState<CashierTab>('pos');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
+  // Bridge TAKE IT LAB (irama-kopi-dev)
+  const [tilOrders, setTilOrders] = useState<TakeItLabOrder[]>([]);
+  const [tilSyncStatus, setTilSyncStatus] = useState<'idle' | 'listening' | 'error'>('idle');
+  const [tilError, setTilError] = useState<string | null>(null);
+  const [tilConfirmingId, setTilConfirmingId] = useState<string | null>(null);
+
   // Active cashier POS state
   const [channel, setChannel] = useState<SalesChannel>('offline');
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -158,6 +169,55 @@ export default function App() {
       setToastMsg((prev) => (prev === msg ? '' : prev));
     }, 2600);
   }, []);
+
+  const tilConfig = useMemo(
+    () => ({
+      apiKey: import.meta.env.VITE_TIL_API_KEY || '',
+      authDomain: import.meta.env.VITE_TIL_AUTH_DOMAIN || '',
+      projectId: import.meta.env.VITE_TIL_PROJECT_ID || '',
+      appId: import.meta.env.VITE_TIL_APP_ID || '',
+    }),
+    []
+  );
+
+  const isTakeItLabBridgeActive =
+    state.settings.tenantId !== 'irama-kopi-7f9a2c' &&
+    (state.settings.tenantId === 'take-it-lab' ||
+      (state.settings.outletName || '').toLowerCase().includes('take it lab'));
+
+  useEffect(() => {
+    if (!isTakeItLabBridgeActive) {
+      setTilOrders([]);
+      setTilSyncStatus('idle');
+      setTilError(null);
+      return;
+    }
+
+    if (!tilConfig.apiKey || !tilConfig.projectId) {
+      setTilSyncStatus('error');
+      setTilError('Config Firebase TAKE IT LAB belum lengkap.');
+      return;
+    }
+
+    setTilSyncStatus('listening');
+    setTilError(null);
+
+    const unsubscribe = subscribeTakeItLabOrders(
+      tilConfig,
+      (incomingOrders) => {
+        setTilOrders(incomingOrders);
+        setTilSyncStatus('listening');
+      },
+      (err) => {
+        setTilSyncStatus('error');
+        setTilError(err.message);
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [isTakeItLabBridgeActive, tilConfig]);
 
   // Load persisted IndexedDB state on mount
   useEffect(() => {
@@ -220,6 +280,33 @@ export default function App() {
       null
     );
   }, [sessionStaff, state.staff, activeStaffId, state.settings.cashierName]);
+
+  const incomingTilOrders = useMemo(
+    () => tilOrders.filter((o) => o.status !== 'selesai'),
+    [tilOrders]
+  );
+
+  const handleConfirmTilOrder = useCallback(
+    async (order: TakeItLabOrder) => {
+      if (tilConfirmingId) return;
+      setTilConfirmingId(order.id);
+      try {
+        const cashierName =
+          sessionStaff?.name || activeStaff?.name || state.settings.cashierName || 'Kasir';
+        const res = await confirmTakeItLabOrderAndStamp(tilConfig, order.id, cashierName, 1);
+        toast(
+          res.stampedNow
+            ? `Order ${order.kodePesanan || order.id} selesai & stamp dicatat.`
+            : `Order ${order.kodePesanan || order.id} selesai.`
+        );
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Gagal konfirmasi order TAKE IT LAB.');
+      } finally {
+        setTilConfirmingId(null);
+      }
+    },
+    [tilConfirmingId, sessionStaff?.name, activeStaff?.name, state.settings.cashierName, tilConfig, toast]
+  );
 
   // Refresh pending queue counter
   const refreshQueueCount = useCallback(async () => {
@@ -584,7 +671,6 @@ export default function App() {
         };
       }
 
-      // Recipe item: batch first, then raw ingredients
       const batchUsed = Math.min(m.batch_stock || 0, qty);
       const rawUsed = qty - batchUsed;
       if (batchUsed > 0) {
@@ -894,7 +980,7 @@ export default function App() {
     });
   };
 
-  // Unified 4-channel pricing + per-item taxMode save (syncs active cart + IndexedDB + offlineQueue + auditLog)
+  // Unified 4-channel pricing + per-item taxMode save
   const handleUpdateMenuPricing = (
     itemId: string,
     offlinePrice: number,
@@ -940,7 +1026,7 @@ export default function App() {
     return { ok: true };
   };
 
-  // Shift open / close (variance requires reason & flags SELISIH / PERLU REVIEW without blocking PIN)
+  // Shift open / close
   const handleOpenShift = (cashierName: string, openingCash: number) => {
     const newShift = {
       id: `shift_${Date.now()}`,
@@ -1010,7 +1096,6 @@ export default function App() {
     );
   };
 
-  // Non-blocking shift close: variance requires reason, NEVER blocks on Owner PIN
   const handleRequestCloseShift = (actualCash: number, note: string, diffReason?: string) => {
     if (!activeShift) return;
     const cashSales = state.transactions
@@ -1191,7 +1276,7 @@ export default function App() {
     }));
   };
 
-  // Supplier Purchase (unified through applyStockPurchase with g/ml conversion support)
+  // Supplier Purchase
   const handleAddPurchase = (payload: {
     supplierName: string;
     targetType: 'ingredient' | 'finished';
@@ -2278,7 +2363,74 @@ export default function App() {
           </div>
         )}
 
-        {/* Active Route Content (rendered read-only & non-interactive while preview locked) */}
+        {/* Bridge Order Masuk TAKE IT LAB (irama-kopi-dev) */}
+        {isTakeItLabBridgeActive && displayRoute === 'pos' && (
+          <section className="mx-3 lg:mx-6 mt-3 rounded-2xl border border-[#D4D8D1] bg-white p-3.5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-bold text-[#141715]">
+                  Order Masuk TAKE IT LAB
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#E6F2EC] text-[#1B4332]">
+                  {incomingTilOrders.length} aktif
+                </span>
+                <span className="text-[11px] text-[#565E59]">
+                  {tilSyncStatus === 'listening'
+                    ? 'Live'
+                    : tilSyncStatus === 'error'
+                      ? tilError || 'Error'
+                      : 'Idle'}
+                </span>
+              </div>
+            </div>
+
+            {incomingTilOrders.length === 0 ? (
+              <div className="text-[12px] text-[#565E59]">
+                Belum ada pesanan masuk dari aplikasi stamp TAKE IT LAB.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                {incomingTilOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    className="rounded-xl border border-[#E4E6E2] bg-[#F9FAF9] p-3 flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] font-bold text-[#141715]">
+                          {order.kodePesanan || order.id}
+                        </span>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-white border border-[#E4E6E2]">
+                          {order.nomorMeja || order.tipe}
+                        </span>
+                      </div>
+                      <div className="text-[12px] text-[#565E59]">
+                        {order.namaPelanggan} · {order.metodePembayaran.toUpperCase()}
+                      </div>
+                      <div className="text-[11px] text-[#141715]">
+                        {order.items.map((it) => `${it.jumlah}x ${it.namaMenu}`).join(', ')}
+                      </div>
+                      <div className="text-[13px] font-bold text-[#1B4332]">
+                        {formatRupiah(order.totalBayar)}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={tilConfirmingId === order.id}
+                      onClick={() => void handleConfirmTilOrder(order)}
+                      className="w-full py-2 px-3 rounded-xl bg-[#1B4332] text-white text-[12px] font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      {tilConfirmingId === order.id ? 'Memproses...' : 'Terima & Stamp'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Active Route Content */}
         <main
           aria-hidden={isPreviewLocked}
           inert={isPreviewLocked}
@@ -2530,3 +2682,4 @@ export default function App() {
     </div>
   );
 }
+```[cite: 7]
