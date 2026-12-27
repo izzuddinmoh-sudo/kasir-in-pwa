@@ -1,0 +1,6 @@
+{
+  "name": "Take It Lab",
+  "description": "Aplikasi kasir F&B offline-first untuk tim dan owner dengan hybrid stock, snapshot HPP, keamanan PIN SHA-256, dan cetak 3 stasiun thermal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
