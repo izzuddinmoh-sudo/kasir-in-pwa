@@ -1,23 +1,14 @@
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import {
+  getFirestore,
+  doc,
+  setDoc,
+  deleteDoc,
+  serverTimestamp,
+  type Firestore,
+} from 'firebase/firestore';
 import { enqueueOfflineOp, getOfflineQueue, markQueueSynced } from './db';
 import type { OfflineQueueEntry, UserMode } from './types';
-
-/**
- * Multi-tenant Firestore Stub Adapter (siap dihubungkan ke Firebase SDK saat dipindah ke GitHub).
- *
- * Struktur koleksi multi-tenant yang disarankan:
- *   tenants/{tenantId}/products/{productId}
- *   tenants/{tenantId}/ingredients/{ingredientId}
- *   tenants/{tenantId}/transactions/{txId}
- *   tenants/{tenantId}/shifts/{shiftId}
- *   tenants/{tenantId}/cash_movements/{moveId}
- *   tenants/{tenantId}/audit_logs/{logId}
- *
- * Contoh env di Vite saat integrasi Firebase asli:
- *   VITE_FIREBASE_API_KEY
- *   VITE_FIREBASE_AUTH_DOMAIN
- *   VITE_FIREBASE_PROJECT_ID
- *   VITE_FIREBASE_APP_ID
- */
 
 export const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
@@ -27,7 +18,7 @@ export const firebaseConfig = {
 };
 
 export const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey && firebaseConfig.projectId
+  firebaseConfig.apiKey && firebaseConfig.projectId,
 );
 
 const OWNER_ONLY_COLLECTIONS = new Set([
@@ -37,6 +28,17 @@ const OWNER_ONLY_COLLECTIONS = new Set([
   'void_actions',
   'settings',
 ]);
+
+let dbInstance: Firestore | null = null;
+
+export function getFirestoreDb(): Firestore | null {
+  if (!isFirebaseConfigured || typeof window === 'undefined') return null;
+  if (!dbInstance) {
+    const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+    dbInstance = getFirestore(app);
+  }
+  return dbInstance;
+}
 
 export function tenantCollectionPath(tenantId: string, collection: string): string {
   return `tenants/${tenantId}/${collection}`;
@@ -82,19 +84,17 @@ export interface SyncResult {
   message: string;
 }
 
-/**
- * Flush antrean offline ke Firestore.
- * Saat ini menggunakan stub lokal agar scaffold bisa diuji offline-first tanpa credential cloud.
- */
 export async function flushOfflineQueue(): Promise<SyncResult> {
   const queue = await getOfflineQueue();
   const pending = queue.filter((q) => !q.synced);
+  const db = getFirestoreDb();
+  const mode: SyncResult['mode'] = db ? 'firestore' : 'stub-local';
 
   if (pending.length === 0) {
     return {
       syncedCount: 0,
       pendingCount: 0,
-      mode: isFirebaseConfigured ? 'firestore' : 'stub-local',
+      mode,
       message: 'Semua data sudah tersinkron.',
     };
   }
@@ -103,21 +103,65 @@ export async function flushOfflineQueue(): Promise<SyncResult> {
     return {
       syncedCount: 0,
       pendingCount: pending.length,
-      mode: isFirebaseConfigured ? 'firestore' : 'stub-local',
+      mode,
       message: `Sedang offline. ${pending.length} mutasi tetap aman di antrean IndexedDB.`,
     };
   }
 
-  // Stub sync: validates multi-tenant paths and marks queue entries synced locally
-  const ids = pending.map((item) => item.id);
-  await markQueueSynced(ids);
+  if (!db) {
+    return {
+      syncedCount: 0,
+      pendingCount: pending.length,
+      mode: 'stub-local',
+      message: `Firebase belum terkonfigurasi. ${pending.length} mutasi tetap aman di antrean lokal.`,
+    };
+  }
 
+  const syncedIds: string[] = [];
+
+  for (const item of pending) {
+    try {
+      const colPath = tenantCollectionPath(item.tenantId, item.collection);
+      const ref = doc(db, colPath, item.docId);
+
+      if (item.operation === 'delete') {
+        await deleteDoc(ref);
+      } else {
+        const rawPayload =
+          item.payload && typeof item.payload === 'object'
+            ? (item.payload as Record<string, unknown>)
+            : { value: item.payload };
+
+        await setDoc(
+          ref,
+          {
+            ...rawPayload,
+            _tenantId: item.tenantId,
+            _role: item.role,
+            _updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        );
+      }
+
+      syncedIds.push(item.id);
+    } catch {
+      // Biarkan item gagal tetap pending untuk dicoba lagi pada flush berikutnya
+    }
+  }
+
+  if (syncedIds.length > 0) {
+    await markQueueSynced(syncedIds);
+  }
+
+  const remaining = pending.length - syncedIds.length;
   return {
-    syncedCount: ids.length,
-    pendingCount: 0,
-    mode: isFirebaseConfigured ? 'firestore' : 'stub-local',
-    message: isFirebaseConfigured
-      ? `${ids.length} mutasi berhasil dikirim ke Firestore.`
-      : `${ids.length} mutasi diproses di stub sinkronisasi lokal (siap disambung Firestore).`,
+    syncedCount: syncedIds.length,
+    pendingCount: remaining,
+    mode: 'firestore',
+    message:
+      remaining === 0
+        ? `${syncedIds.length} mutasi berhasil dikirim ke Firestore.`
+        : `${syncedIds.length} mutasi terkirim, ${remaining} masih menunggu di antrean.`,
   };
 }
