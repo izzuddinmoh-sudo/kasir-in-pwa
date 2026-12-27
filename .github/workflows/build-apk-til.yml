@@ -48,7 +48,7 @@ jobs:
           unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
           mv /tmp/cmdtools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
 
-          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
           sdkmanager --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-34" \
@@ -57,6 +57,11 @@ jobs:
           mkdir -p til-android/app/src/main/java/id/takeitlab/kasir
           mkdir -p til-android/app/src/main/res/values
           mkdir -p til-android/app/src/main/res/xml
+
+          cat <<EOF > til-android/gradle.properties
+          android.useAndroidX=true
+          org.gradle.java.home=${JAVA_HOME}
+          EOF
 
           cat <<'EOF' > til-android/settings.gradle
           rootProject.name = "TakeItLabKasir"
