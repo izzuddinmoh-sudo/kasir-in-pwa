@@ -1083,21 +1083,33 @@ export const OperationsViews: React.FC<OperationsViewsProps> = ({
               className="bg-white rounded-2xl border border-[#E4E6E2] p-5 max-w-md space-y-3 text-[13px]"
             >
               <h3 className="font-bold text-[16px]">Buka Shift Baru</h3>
-              <div>
+                            <div>
                 <label className="block font-semibold mb-1">Nama Kasir / Petugas</label>
-                <input
-                  required
-                  list="staff-shift-list"
-                  value={openCashier}
-                  onChange={(e) => setOpenCashier(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
-                />
-                <datalist id="staff-shift-list">
-                  {activeStaffNames.map((n) => (
-                    <option key={n} value={n} />
-                  ))}
-                </datalist>
+                {mode === 'owner' ? (
+                  <>
+                    <input
+                      required
+                      list="staff-shift-list"
+                      value={openCashier}
+                      onChange={(e) => setOpenCashier(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
+                    />
+                    <datalist id="staff-shift-list">
+                      {activeStaffNames.map((n) => (
+                        <option key={n} value={n} />
+                      ))}
+                    </datalist>
+                  </>
+                ) : (
+                  <input
+                    type="text"
+                    readOnly
+                    value={openCashier || activeStaffNames[0] || ''}
+                    className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] bg-[#F5F7F6] text-[#334155]"
+                  />
+                )}
               </div>
+
               <div>
                 <label className="block font-semibold mb-1">Modal Kas Awal (Rp)</label>
                 <input
