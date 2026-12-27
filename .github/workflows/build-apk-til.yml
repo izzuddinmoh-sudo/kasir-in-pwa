@@ -15,7 +15,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 20
 
@@ -30,27 +30,168 @@ jobs:
           VITE_TIL_APP_ID: ${{ secrets.VITE_TIL_APP_ID }}
         run: npm run build
 
-      - name: Setup Java & Android SDK
-        uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Build TWA APK (Bubblewrap)
-        run: |
-          npm install -g @bubblewrap/cli
-          mkdir -p android-twa
-          cd android-twa
-          yes | bubblewrap init --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.webmanifest || true
-          bubblewrap build || true
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Upload Build Artifact
-        if: always()
+      - name: Build WebView APK (TAKE IT LAB)
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
+        run: |
+          set -e
+          mkdir -p til-android/app/src/main/java/id/takeitlab/kasir
+          mkdir -p til-android/app/src/main/res/values
+          mkdir -p til-android/app/src/main/res/xml
+
+          cat <<'EOF' > til-android/settings.gradle
+          rootProject.name = "TakeItLabKasir"
+          include ':app'
+          EOF
+
+          cat <<'EOF' > til-android/build.gradle
+          buildscript {
+            repositories {
+              google()
+              mavenCentral()
+            }
+            dependencies {
+              classpath 'com.android.tools.build:gradle:8.5.2'
+            }
+          }
+          allprojects {
+            repositories {
+              google()
+              mavenCentral()
+            }
+          }
+          EOF
+
+          cat <<'EOF' > til-android/app/build.gradle
+          plugins {
+            id 'com.android.application'
+          }
+          android {
+            namespace "id.takeitlab.kasir"
+            compileSdk 34
+            defaultConfig {
+              applicationId "id.takeitlab.kasir"
+              minSdk 23
+              targetSdk 34
+              versionCode 1
+              versionName "1.0.0-til"
+            }
+            buildTypes {
+              release {
+                minifyEnabled false
+              }
+            }
+          }
+          dependencies {
+            implementation 'androidx.appcompat:appcompat:1.7.0'
+            implementation 'androidx.webkit:webkit:1.11.0'
+          }
+          EOF
+
+          cat <<'EOF' > til-android/app/src/main/res/values/strings.xml
+          <resources>
+            <string name="app_name">Kasir In - Take It Lab</string>
+          </resources>
+          EOF
+
+          cat <<'EOF' > til-android/app/src/main/res/xml/network_security_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <network-security-config>
+            <base-config cleartextTrafficPermitted="true" />
+          </network-security-config>
+          EOF
+
+          cat <<'EOF' > til-android/app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.BLUETOOTH" />
+            <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+            <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+            <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+            <application
+              android:label="@string/app_name"
+              android:usesCleartextTraffic="true"
+              android:networkSecurityConfig="@xml/network_security_config">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat <<'EOF' > til-android/app/src/main/java/id/takeitlab/kasir/MainActivity.java
+          package id.takeitlab.kasir;
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.appcompat.app.AppCompatActivity;
+
+          public class MainActivity extends AppCompatActivity {
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              WebView webView = new WebView(this);
+              setContentView(webView);
+
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+
+              webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                  if (url.startsWith("rawbt:") || url.startsWith("intent:") || url.startsWith("mailto:") || url.startsWith("tel:")) {
+                    try {
+                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (Exception ignored) {}
+                    return true;
+                  }
+                  return false;
+                }
+              });
+
+              webView.loadUrl("https://izzuddinmoh-sudo.github.io/kasir-in-pwa/");
+            }
+          }
+          EOF
+
+          cd til-android
+          gradle --version >/dev/null 2>&1 || true
+          chmod +x gradlew 2>/dev/null || true
+          # Pakai gradle wrapper lokal jika ada, atau instal gradle via sdkman/apt tidak perlu jika pakai assembleDebug via CLI
+          if [ -f "./gradlew" ]; then
+            ./gradlew assembleDebug
+          else
+            # Fallback cepat pakai Gradle CLI dari apt/sdkman atau download zip gradle
+            curl -sSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d /tmp/gradle
+            /tmp/gradle/gradle-8.7/bin/gradle assembleDebug --no-daemon
+          fi
+
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: kasir-in-take-it-lab-apk
-          path: |
-            android-twa/app-release-signed.apk
-            android-twa/app/build/outputs/apk/**/*.apk
-            dist/
-          if-no-files-found: ignore
+          path: til-android/app/build/outputs/apk/debug/app-debug.apk
