@@ -1,0 +1,57 @@
+name: Build APK TAKE IT LAB
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build PWA (TAKE IT LAB)
+        env:
+          VITE_TIL_API_KEY: ${{ secrets.VITE_TIL_API_KEY }}
+          VITE_TIL_AUTH_DOMAIN: ${{ secrets.VITE_TIL_AUTH_DOMAIN }}
+          VITE_TIL_PROJECT_ID: ${{ secrets.VITE_TIL_PROJECT_ID }}
+          VITE_TIL_APP_ID: ${{ secrets.VITE_TIL_APP_ID }}
+        run: npm run build
+
+      - name: Setup Java & Android SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Build TWA APK (Bubblewrap)
+        run: |
+          npm install -g @bubblewrap/cli
+          mkdir -p android-twa
+          cd android-twa
+          yes | bubblewrap init --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.webmanifest || true
+          bubblewrap build || true
+
+      - name: Upload Build Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasir-in-take-it-lab-apk
+          path: |
+            android-twa/app-release-signed.apk
+            android-twa/app/build/outputs/apk/**/*.apk
+            dist/
+          if-no-files-found: ignore
