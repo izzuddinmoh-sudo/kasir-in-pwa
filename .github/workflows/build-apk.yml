@@ -53,9 +53,9 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             /home/runner/android-sdk
-          key: bubblewrap-sdk-v5-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+          key: bubblewrap-sdk-v6-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
           restore-keys: |
-            bubblewrap-sdk-v5-${{ runner.os }}-
+            bubblewrap-sdk-v6-${{ runner.os }}-
 
       - name: Install Android Command-line Tools & SDK
         run: |
@@ -79,6 +79,8 @@ jobs:
           set -euo pipefail
           mkdir -p twa
           cd twa
+
+          JAVA_HOME_RESOLVED="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which java)")")")}"
 
           keytool -genkeypair -v \
             -keystore ./android.keystore \
@@ -114,7 +116,9 @@ jobs:
           }
           EOF
 
-          printf '1.0.0\n1\ny\n' | bubblewrap update || true
+          # Jawab No untuk JDK/SDK (karena sudah ada), lalu beri path JDK & SDK
+          printf 'n\n%s\nn\n%s\n' "$JAVA_HOME_RESOLVED" "$ANDROID_SDK_ROOT" \
+            | bubblewrap update --skipPwaValidation
 
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
           chmod +x ./gradlew
