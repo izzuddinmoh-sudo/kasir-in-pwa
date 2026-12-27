@@ -135,11 +135,7 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
                 <h1 className="text-[17px] font-bold text-[#141715] leading-tight truncate">
                   {outletName}
                 </h1>
-                {hasAnyDemoCode && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#EBF3EE] text-accent text-[10px] font-bold tracking-wide uppercase">
-                    Mode Demo
-                  </span>
-                )}
+                
               </div>
               <p className="text-[12px] text-[#565E59] flex items-center gap-1 mt-0.5">
                 <Lock className="w-3 h-3 text-[#565E59]" />
