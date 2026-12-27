@@ -126,7 +126,7 @@ jobs:
           }
           EOF
 
-          bubblewrap update
+          printf '1.0.0\n1\ny\n' | bubblewrap update
 
           printf '%s\n%s\n' "$KEYSTORE_PASS" "$KEYSTORE_PASS" \
             | bubblewrap build --skipPwaValidation
