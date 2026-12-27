@@ -1,11 +1,14 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getFirestore,
+  collection,
   doc,
   setDoc,
   deleteDoc,
+  onSnapshot,
   serverTimestamp,
   type Firestore,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { enqueueOfflineOp, getOfflineQueue, markQueueSynced } from './db';
 import type { OfflineQueueEntry, UserMode } from './types';
@@ -40,14 +43,81 @@ export function getFirestoreDb(): Firestore | null {
   return dbInstance;
 }
 
-export function tenantCollectionPath(tenantId: string, collection: string): string {
-  return `tenants/${tenantId}/${collection}`;
+export function tenantCollectionPath(tenantId: string, collectionName: string): string {
+  return `tenants/${tenantId}/${collectionName}`;
 }
 
-export function assertRolePermission(role: UserMode, collection: string): void {
-  if (OWNER_ONLY_COLLECTIONS.has(collection) && role !== 'owner') {
-    throw new Error(`Akses ditolak: koleksi "${collection}" hanya untuk role Owner.`);
+export function assertRolePermission(role: UserMode, collectionName: string): void {
+  if (OWNER_ONLY_COLLECTIONS.has(collectionName) && role !== 'owner') {
+    throw new Error(`Akses ditolak: koleksi "${collectionName}" hanya untuk role Owner.`);
   }
+}
+
+export interface TenantDocRecord<T = Record<string, unknown>> {
+  id: string;
+  data: T;
+  deleted: boolean;
+}
+
+/**
+ * Listener real-time satu koleksi tenant di Firestore.
+ * Mengembalikan fungsi unsubscribe untuk dibersihkan saat unmount / ganti tenant.
+ */
+export function subscribeTenantCollection<T = Record<string, unknown>>(
+  tenantId: string,
+  collectionName: string,
+  onData: (records: TenantDocRecord<T>[]) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  const db = getFirestoreDb();
+  if (!db || !tenantId) {
+    return () => {};
+  }
+
+  const colRef = collection(db, tenantCollectionPath(tenantId, collectionName));
+
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const records: TenantDocRecord<T>[] = snapshot.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          data: raw as T,
+          deleted: Boolean(raw._deleted),
+        };
+      });
+      onData(records);
+    },
+    (err) => {
+      if (onError) {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    },
+  );
+}
+
+/**
+ * Listener real-time beberapa koleksi sekaligus untuk tenant aktif.
+ */
+export function subscribeTenantCollections(
+  tenantId: string,
+  collections: string[],
+  onCollectionUpdate: (collectionName: string, records: TenantDocRecord[]) => void,
+  onError?: (collectionName: string, error: Error) => void,
+): Unsubscribe {
+  const unsubs = collections.map((colName) =>
+    subscribeTenantCollection(
+      tenantId,
+      colName,
+      (records) => onCollectionUpdate(colName, records),
+      (err) => onError?.(colName, err),
+    ),
+  );
+
+  return () => {
+    unsubs.forEach((fn) => fn());
+  };
 }
 
 export async function queueTenantMutation(params: {
