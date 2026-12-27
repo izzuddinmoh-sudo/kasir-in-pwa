@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --app-accent: #1b4332;
+  --app-bg: #f6f7f5;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--app-bg);
+    color: #141715;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Helpers bound to owner-selected theme accent */
+.bg-accent {
+  background-color: var(--app-accent);
+}
+.text-accent {
+  color: var(--app-accent);
+}
+.border-accent {
+  border-color: var(--app-accent);
+}
+.bg-app {
+  background-color: var(--app-bg);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Thermal receipt print isolation */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+
+  #thermal-print-area,
+  #thermal-print-area * {
+    visibility: visible !important;
+  }
+
+  #thermal-print-area {
+    position: fixed !important;
+    inset: 0 auto auto 0 !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: "JetBrains Mono", ui-monospace, monospace !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+    white-space: pre !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  #thermal-print-area[data-width="58mm"] {
+    width: 58mm !important;
+  }
+
+  #thermal-print-area[data-width="57x40mm"] {
+    width: 57mm !important;
+    font-size: 10px !important;
+    line-height: 1.25 !important;
+  }
+}
