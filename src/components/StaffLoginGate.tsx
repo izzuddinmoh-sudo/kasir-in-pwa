@@ -210,21 +210,7 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
               >
                 Kode Khusus {selectedMember ? `(${selectedMember.name})` : ''}
               </label>
-              {demoHint && (
-                <span className="text-[11px] text-[#565E59]">
-                  Demo:{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCode(demoHint);
-                      setErrorMsg('');
-                    }}
-                    className="font-mono font-bold text-accent underline underline-offset-2 cursor-pointer"
-                  >
-                    {demoHint}
-                  </button>
-                </span>
-              )}
+              
             </div>
             <div className="relative">
               <KeyRound className="w-4 h-4 text-[#565E59] absolute left-3 top-1/2 -translate-y-1/2" />
