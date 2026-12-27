@@ -36,14 +36,24 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Build WebView APK (TAKE IT LAB)
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
         run: |
           set -e
+          export ANDROID_HOME=/opt/android-sdk
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -sSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+          mv /tmp/cmdtools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          sdkmanager --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
           mkdir -p til-android/app/src/main/java/id/takeitlab/kasir
           mkdir -p til-android/app/src/main/res/values
           mkdir -p til-android/app/src/main/res/xml
@@ -178,17 +188,9 @@ jobs:
           EOF
 
           cd til-android
-          gradle --version >/dev/null 2>&1 || true
-          chmod +x gradlew 2>/dev/null || true
-          # Pakai gradle wrapper lokal jika ada, atau instal gradle via sdkman/apt tidak perlu jika pakai assembleDebug via CLI
-          if [ -f "./gradlew" ]; then
-            ./gradlew assembleDebug
-          else
-            # Fallback cepat pakai Gradle CLI dari apt/sdkman atau download zip gradle
-            curl -sSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
-            unzip -q /tmp/gradle.zip -d /tmp/gradle
-            /tmp/gradle/gradle-8.7/bin/gradle assembleDebug --no-daemon
-          fi
+          curl -sSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp/gradle
+          /tmp/gradle/gradle-8.7/bin/gradle assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
