@@ -22,10 +22,12 @@ concurrency:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       KEYSTORE_PASS: kasir123
       KEY_ALIAS: kasir
+      ANDROID_SDK_ROOT: /home/runner/android-sdk
+      ANDROID_HOME: /home/runner/android-sdk
       ORG_GRADLE_PROJECT_android_useAndroidX: "true"
     steps:
       - name: Checkout
@@ -42,7 +44,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Cache Bubblewrap & Android SDK
+      - name: Cache SDK, Bubblewrap & Gradle
         uses: actions/cache@v4
         with:
           path: |
@@ -50,12 +52,39 @@ jobs:
             ~/.android
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: bubblewrap-sdk-v3-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+            /home/runner/android-sdk
+          key: bubblewrap-sdk-v4-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
           restore-keys: |
-            bubblewrap-sdk-v3-${{ runner.os }}-
+            bubblewrap-sdk-v4-${{ runner.os }}-
+
+      - name: Install Android Command-line Tools & SDK
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+            rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/cmdtools/cmdline-tools "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          fi
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli --no-audit --no-fund
+
+      - name: Configure Bubblewrap paths
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.bubblewrap"
+          JAVA_HOME_RESOLVED="${JAVA_HOME:-$(dirname $(dirname $(readlink -f $(which java))))}"
+          cat > "$HOME/.bubblewrap/config.json" <<EOF
+          {
+            "jdkPath": "$JAVA_HOME_RESOLVED",
+            "androidSdkPath": "$ANDROID_SDK_ROOT"
+          }
+          EOF
 
       - name: Generate TWA project & build APK
         run: |
@@ -97,23 +126,9 @@ jobs:
           }
           EOF
 
-          # Terima lisensi SDK bila sdkmanager sudah tersedia
-          SDKMANAGER=$(find "$HOME" -name "sdkmanager" -type f 2>/dev/null | head -n 1 || true)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          fi
+          bubblewrap update --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.json
 
-          # Generate/update file Gradle dari twa-manifest.json (hindari yes tak terbatas)
-          printf 'y\n' | bubblewrap update --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.json || true
-
-          # Terima lisensi lagi setelah bubblewrap menyiapkan SDK
-          SDKMANAGER=$(find "$HOME" -name "sdkmanager" -type f 2>/dev/null | head -n 1 || true)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          fi
-
-          # Build APK (jawab no bila ditanya regenerate, lalu password keystore & key)
-          printf 'no\n%s\n%s\n' "$KEYSTORE_PASS" "$KEYSTORE_PASS" \
+          printf '%s\n%s\n' "$KEYSTORE_PASS" "$KEYSTORE_PASS" \
             | bubblewrap build --skipPwaValidation
 
           mkdir -p ../apk-out
