@@ -22,7 +22,7 @@ concurrency:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     env:
       KEYSTORE_PASS: kasir123
       KEY_ALIAS: kasir
@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Java 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
@@ -45,7 +45,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             /home/runner/android-sdk
-          key: webview-gradle-v4-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+          key: webview-gradle-v5-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
 
       - name: Install Android SDK (35)
         run: |
@@ -61,15 +61,16 @@ jobs:
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Create WebView APK project & build APK
+      - name: Build signed release APK
         run: |
           set -euo pipefail
-          APP_NAME="${{ inputs.app_name }}"
-          PKG_ID="${{ inputs.package_id }}"
+          APP_NAME="${{ github.event.inputs.app_name || 'Kasir-In' }}"
+          PKG_ID="${{ github.event.inputs.package_id || 'io.github.izzuddinmoh_sudo.kasir_in_pwa' }}"
           URL="https://izzuddinmoh-sudo.github.io/kasir-in-pwa/"
           PKG_PATH="$(echo "$PKG_ID" | tr '.' '/')"
 
-          rm -rf twa-app && mkdir -p "twa-app/app/src/main/java/$PKG_PATH" twa-app/app/src/main/res/values
+          rm -rf twa-app apk-out
+          mkdir -p "twa-app/app/src/main/java/$PKG_PATH" "twa-app/app/src/main/res/values"
           cd twa-app
 
           cat > settings.gradle <<EOF
@@ -105,8 +106,8 @@ jobs:
               applicationId '$PKG_ID'
               minSdk 21
               targetSdk 35
-              versionCode 6
-              versionName '1.0.5'
+              versionCode 7
+              versionName '1.0.6'
             }
             signingConfigs {
               release {
@@ -140,7 +141,6 @@ jobs:
           done
 
           if [ -z "$ICON_SRC" ]; then
-            echo "Logo lokal tidak ditemukan, mengunduh dari GitHub Pages..."
             curl -fsSL "https://izzuddinmoh-sudo.github.io/kasir-in-pwa/pwa-512x512.png" -o /tmp/icon-src.png || true
             if [ -s /tmp/icon-src.png ]; then
               ICON_SRC="/tmp/icon-src.png"
@@ -247,7 +247,6 @@ jobs:
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(intent);
                   } catch (Exception ignored) {
-                    // Aplikasi target (mis. RawBT) belum terpasang
                   }
                   return true;
                 }
@@ -369,4 +368,34 @@ jobs:
               android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
               <activity
                 android:name=".MainActivity"
-                android:exported="true
+                android:exported="true"
+                android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          keytool -genkeypair -v \
+            -keystore ./android.keystore \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+            -dname "CN=DinAbi, OU=Dev, O=KasirIn, L=Pamekasan, S=EastJava, C=ID"
+
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp/gradle-bin
+          /tmp/gradle-bin/gradle-8.7/bin/gradle assembleRelease --no-daemon
+
+          find app/build/outputs/apk -name "*.apk" -exec cp -v {} ../apk-out/ \;
+          ls -la ../apk-out/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasir-in-pwa-apk
+          path: apk-out/*.apk
+          if-no-files-found: error
