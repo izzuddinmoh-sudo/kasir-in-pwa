@@ -50,9 +50,9 @@ jobs:
             ~/.android
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: bubblewrap-sdk-v1-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+          key: bubblewrap-sdk-v2-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
           restore-keys: |
-            bubblewrap-sdk-v1-${{ runner.os }}-
+            bubblewrap-sdk-v2-${{ runner.os }}-
 
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli --no-audit --no-fund
@@ -97,9 +97,17 @@ jobs:
           }
           EOF
 
-          yes | bubblewrap update --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.json || true
+          # Inisialisasi proyek TWA agar checksum & file Gradle terbentuk rapi
+          yes | bubblewrap init --manifest=https://izzuddinmoh-sudo.github.io/kasir-in-pwa/manifest.json || true
 
-          printf '%s\n%s\n' "$KEYSTORE_PASS" "$KEYSTORE_PASS" \
+          # Terima lisensi SDK jika sdkmanager sudah ada
+          SDKMANAGER=$(find "$HOME" -name "sdkmanager" -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses || true
+          fi
+
+          # Jawab "no" untuk regenerate (karena sudah di-init) + password keystore/key
+          printf 'no\n%s\n%s\n' "$KEYSTORE_PASS" "$KEYSTORE_PASS" \
             | bubblewrap build --skipPwaValidation
 
           mkdir -p ../apk-out
