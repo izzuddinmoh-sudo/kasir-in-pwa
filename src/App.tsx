@@ -11,7 +11,6 @@ import type {
   MenuItem,
   OutletSettings,
   PrintStation,
-  ReimbursementMethod,
   SalesChannel,
   ShiftReimbursement,
   SidebarRoute,
@@ -383,6 +382,7 @@ export default function App() {
       const elapsedSec = Math.floor((Date.now() - lastActivityRef.current) / 1000);
       const remain = mins * 60 - elapsedSec;
       if (remain <= 0) {
+        setMobileDrawerOpen(false);
         setMode('cashier');
         setActiveRoute((prev) => (OWNER_ROUTES.has(prev) ? 'pos' : prev));
         setPriceEditorItemId(null);
@@ -458,12 +458,14 @@ export default function App() {
   // Navigation with Owner PIN gate
   const requestOwnerUnlock = useCallback(
     (targetRoute: SidebarRoute = 'mgmt_items') => {
+      setMobileDrawerOpen(false);
       setPinRequest({
         title: 'Masuk Mode Owner',
         description: 'Masukkan PIN Owner untuk membuka manajemen, laporan, dan pengaturan.',
         onAuthorized: () => {
           setMode('owner');
           setActiveRoute(targetRoute);
+          if (targetRoute === 'pos') setCashierTab('pos');
           lastActivityRef.current = Date.now();
           setState((prev) => ({
             ...prev,
@@ -505,6 +507,7 @@ export default function App() {
 
   const handleStaffLogout = useCallback(() => {
     const leavingName = sessionStaff?.name || 'Staf';
+    setMobileDrawerOpen(false);
     setSessionStaffId(null);
     setMode('cashier');
     setActiveRoute('pos');
@@ -519,6 +522,7 @@ export default function App() {
   const handleNavigate = useCallback(
     (route: SidebarRoute) => {
       if (isPreviewLocked) return;
+      setMobileDrawerOpen(false);
       if (mode !== 'owner') {
         const isStaffAllowed = sessionStaff
           ? sessionStaff.allowedRoutes.includes(route)
@@ -536,17 +540,19 @@ export default function App() {
     [isPreviewLocked, mode, sessionStaff, activeStaff, toast]
   );
 
-  const handleLockOrUnlockOwner = () => {
+  const handleLockOrUnlockOwner = useCallback(() => {
+    setMobileDrawerOpen(false);
     if (mode === 'owner') {
       setMode('cashier');
+      setPriceEditorItemId(null);
       if (sessionStaff) {
         if (!sessionStaff.allowedRoutes.includes(activeRoute)) {
           setActiveRoute(sessionStaff.allowedRoutes[0] || 'pos');
         }
-      } else if (OWNER_ROUTES.has(activeRoute)) {
+      } else {
+        setSessionStaffId(null);
         setActiveRoute('pos');
       }
-      setPriceEditorItemId(null);
       setState((prev) => ({
         ...prev,
         auditLogs: appendAudit(prev, 'owner_lock', 'Owner', 'Mengunci sesi Owner secara manual.'),
@@ -555,7 +561,7 @@ export default function App() {
     } else {
       requestOwnerUnlock('mgmt_items');
     }
-  };
+  }, [mode, sessionStaff, activeRoute, requestOwnerUnlock, toast]);
 
   // Cart handlers
   const handleAddToCart = (item: MenuItem, modifiers: ItemModifiers = {}, qty = 1) => {
@@ -659,7 +665,6 @@ export default function App() {
     toast(`Melanjutkan order "${bill.label}".`);
   };
 
-  // Checkout (handles finished, recipe batch-first/raw, and bundle decomposition + snapshots)
   const handleCheckout = (payload: {
     tableOrQueue: string;
     discount: number;
@@ -902,7 +907,6 @@ export default function App() {
     toast(`Transaksi ${orderNo} selesai.`);
   };
 
-  // Void always requires Owner PIN
   const handleRequestVoid = (tx: Transaction, reason: string) => {
     setPinRequest({
       title: `Otorisasi Void ${tx.orderNo}`,
@@ -1056,7 +1060,6 @@ export default function App() {
       )}
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top bar */}
         <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur border-b border-[#E4E6E2] px-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {!isPreviewLocked && (
@@ -1121,7 +1124,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* TAKE IT LAB incoming order banner */}
         {isTakeItLabBridgeActive && (
           <div className="px-4 pt-3">
             {tilSyncStatus === 'error' ? (
@@ -1151,7 +1153,6 @@ export default function App() {
           </div>
         )}
 
-        {/* Main Content */}
         <main className="flex-1 min-w-0 p-4">
           {activeRoute === 'pos' && (
             <CashierView
@@ -1975,7 +1976,6 @@ export default function App() {
         </main>
       </div>
 
-      {/* Staff Gate */}
       {isPreviewLocked && (
         <StaffLoginGate
           outletName={state.settings.outletName}
@@ -1999,7 +1999,6 @@ export default function App() {
         />
       )}
 
-      {/* Role Switch Modal */}
       {switchTargetStaff && (
         <RoleSwitchModal
           targetStaff={switchTargetStaff}
@@ -2011,7 +2010,6 @@ export default function App() {
         />
       )}
 
-      {/* Price Editor Modal */}
       {priceEditorItemId && mode === 'owner' && (
         <PriceEditorModal
           item={state.items.find((i) => i.id === priceEditorItemId) || null}
@@ -2048,7 +2046,6 @@ export default function App() {
         />
       )}
 
-      {/* PIN Modal */}
       {pinRequest && (
         <PinModal
           open={true}
@@ -2064,7 +2061,6 @@ export default function App() {
         />
       )}
 
-      {/* Thermal Print Modal */}
       <ThermalPrintModal
         open={Boolean(printTx)}
         transaction={printTx}
@@ -2074,7 +2070,6 @@ export default function App() {
         onClose={() => setPrintTx(null)}
       />
 
-      {/* Toast */}
       {toastMsg && (
         <div className="fixed bottom-4 right-4 z-50 rounded-xl bg-[#141715] text-white px-4 py-2.5 text-xs font-semibold shadow-lg">
           {toastMsg}
