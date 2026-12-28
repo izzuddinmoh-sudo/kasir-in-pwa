@@ -34,6 +34,24 @@ const OWNER_ONLY_COLLECTIONS = new Set([
 
 let dbInstance: Firestore | null = null;
 
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export function getFirestoreDb(): Firestore | null {
   if (!isFirebaseConfigured || typeof window === 'undefined') return null;
   if (!dbInstance) {
@@ -137,7 +155,7 @@ export async function queueTenantMutation(params: {
     operation: params.operation,
     role: params.role,
     docId: params.docId,
-    payload: params.payload,
+    payload: stripUndefined(params.payload),
     createdAt: new Date().toISOString(),
     synced: false,
     retries: 0,
@@ -201,8 +219,8 @@ export async function flushOfflineQueue(): Promise<SyncResult> {
       } else {
         const rawPayload =
           item.payload && typeof item.payload === 'object'
-            ? (item.payload as Record<string, unknown>)
-            : { value: item.payload };
+            ? stripUndefined(item.payload as Record<string, unknown>)
+            : { value: stripUndefined(item.payload) };
 
         await setDoc(
           ref,
