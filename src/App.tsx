@@ -241,7 +241,10 @@ export default function App() {
     if (urlBrand === 'irama-kopi' || urlBrand === 'kasir-in') return false;
     const tid = effectiveTenantId.toLowerCase();
     const outlet = (state.settings.outletName || '').toLowerCase();
-    if (tid === BRAND_TENANTS['irama-kopi'].tenantId || tid === BRAND_TENANTS['kasir-in'].tenantId) {
+    if (
+      tid === BRAND_TENANTS['irama-kopi'].tenantId ||
+      tid === BRAND_TENANTS['kasir-in'].tenantId
+    ) {
       return false;
     }
     if (outlet === 'irama kopi' || outlet === 'kasir-in') return false;
@@ -287,11 +290,12 @@ export default function App() {
     };
   }, [isTakeItLabBridgeActive, tilConfig]);
 
-  // Load persisted IndexedDB state on mount & kunci brand/tenantId
+  // Load persisted IndexedDB state per tenantId & kunci brand
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const saved = await loadAppState();
+      const initialTenantId = urlBrand ? BRAND_TENANTS[urlBrand].tenantId : undefined;
+      const saved = await loadAppState(initialTenantId);
       if (mounted && saved) {
         const normalized = normalizeLoadedState(saved);
         setState(applyBrandToState(normalized, urlBrand));
@@ -1472,8 +1476,10 @@ export default function App() {
               onUpdateSettings={(patch) => {
                 setState((prev) => ({
                   ...prev,
-                  settings: applyBrandToState({ ...prev, settings: { ...prev.settings, ...patch } }, urlBrand)
-                    .settings,
+                  settings: applyBrandToState(
+                    { ...prev, settings: { ...prev.settings, ...patch } },
+                    urlBrand
+                  ).settings,
                 }));
               }}
               onRecordPrinterTest={(station) => {
