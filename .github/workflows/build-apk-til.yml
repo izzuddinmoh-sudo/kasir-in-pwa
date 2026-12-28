@@ -54,9 +54,41 @@ jobs:
             "platforms;android-34" \
             "build-tools;34.0.0"
 
+          rm -rf til-android
           mkdir -p til-android/app/src/main/java/id/takeitlab/kasir
           mkdir -p til-android/app/src/main/res/values
           mkdir -p til-android/app/src/main/res/xml
+          mkdir -p til-android/app/src/main/res/mipmap-mdpi
+          mkdir -p til-android/app/src/main/res/mipmap-hdpi
+          mkdir -p til-android/app/src/main/res/mipmap-xhdpi
+          mkdir -p til-android/app/src/main/res/mipmap-xxhdpi
+          mkdir -p til-android/app/src/main/res/mipmap-xxxhdpi
+
+          # Pakai SATU sumber logo Kasir In yang konsisten (prioritas pwa-512x512)
+          LOGO_SRC=""
+          for candidate in \
+            "public/pwa-512x512.png" \
+            "public/pwa-512x512.jpg" \
+            "dist/pwa-512x512.png" \
+            "dist/pwa-512x512.jpg" \
+            "public/pwa-192x192.png" \
+            "dist/pwa-192x192.png"
+          do
+            if [ -f "$candidate" ]; then
+              LOGO_SRC="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$LOGO_SRC" ]; then
+            echo "ERROR: Logo pwa-512x512 tidak ditemukan di repo/dist"
+            exit 1
+          fi
+
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp "$LOGO_SRC" "til-android/app/src/main/res/mipmap-$d/ic_launcher.png"
+            cp "$LOGO_SRC" "til-android/app/src/main/res/mipmap-$d/ic_launcher_round.png"
+          done
 
           cat <<EOF > til-android/gradle.properties
           android.useAndroidX=true
@@ -97,8 +129,8 @@ jobs:
               applicationId "id.takeitlab.kasir"
               minSdk 23
               targetSdk 34
-              versionCode 1
-              versionName "1.0.0-til"
+              versionCode 2
+              versionName "1.0.1-til"
             }
             buildTypes {
               release {
@@ -125,6 +157,14 @@ jobs:
           </resources>
           EOF
 
+          cat <<'EOF' > til-android/app/src/main/res/values/styles.xml
+          <resources>
+            <style name="Theme.TakeItLab" parent="Theme.AppCompat.Light.NoActionBar">
+              <item name="android:windowBackground">#0F172A</item>
+            </style>
+          </resources>
+          EOF
+
           cat <<'EOF' > til-android/app/src/main/res/xml/network_security_config.xml
           <?xml version="1.0" encoding="utf-8"?>
           <network-security-config>
@@ -142,6 +182,9 @@ jobs:
             <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
             <application
               android:label="@string/app_name"
+              android:icon="@mipmap/ic_launcher"
+              android:roundIcon="@mipmap/ic_launcher_round"
+              android:theme="@style/Theme.TakeItLab"
               android:usesCleartextTraffic="true"
               android:networkSecurityConfig="@xml/network_security_config">
               <activity
@@ -163,16 +206,19 @@ jobs:
           import android.content.Intent;
           import android.net.Uri;
           import android.os.Bundle;
+          import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
           import androidx.appcompat.app.AppCompatActivity;
 
           public class MainActivity extends AppCompatActivity {
+            private WebView webView;
+
             @Override
             protected void onCreate(Bundle savedInstanceState) {
               super.onCreate(savedInstanceState);
-              WebView webView = new WebView(this);
+              webView = new WebView(this);
               setContentView(webView);
 
               WebSettings s = webView.getSettings();
@@ -180,6 +226,7 @@ jobs:
               s.setDomStorageEnabled(true);
               s.setDatabaseEnabled(true);
               s.setMediaPlaybackRequiresUserGesture(false);
+              s.setCacheMode(WebSettings.LOAD_DEFAULT);
 
               webView.setWebViewClient(new WebViewClient() {
                 @Override
@@ -194,7 +241,17 @@ jobs:
                 }
               });
 
+              webView.setWebChromeClient(new WebChromeClient());
               webView.loadUrl("https://izzuddinmoh-sudo.github.io/kasir-in-pwa/");
+            }
+
+            @Override
+            public void onBackPressed() {
+              if (webView != null && webView.canGoBack()) {
+                webView.goBack();
+              } else {
+                super.onBackPressed();
+              }
             }
           }
           EOF
