@@ -192,14 +192,19 @@ export default function App() {
     []
   );
 
-  const isTakeItLabBridgeActive =
-    urlBrand === 'takeitlab' ||
-    (urlBrand !== 'kasir-in' &&
-      urlBrand !== 'irama-kopi' &&
-      state.settings.tenantId !== 'irama-kopi-7f9a2c' &&
-      (state.settings.tenantId === 'take-it-lab' ||
-        state.settings.tenantId === 'take-it-lab-main' ||
-        (state.settings.outletName || '').toLowerCase().includes('take it lab')));
+  const isTakeItLabBridgeActive = useMemo(() => {
+    if (urlBrand === 'irama-kopi' || urlBrand === 'kasir-in') return false;
+    const tid = (state.settings.tenantId || '').toLowerCase();
+    const outlet = (state.settings.outletName || '').toLowerCase();
+    if (tid === 'irama-kopi-7f9a2c' || tid === 'kasir-in-main') return false;
+    if (outlet === 'irama kopi' || outlet === 'kasir-in') return false;
+    return (
+      urlBrand === 'takeitlab' ||
+      tid === 'take-it-lab' ||
+      tid === 'take-it-lab-main' ||
+      outlet.includes('take it lab')
+    );
+  }, [urlBrand, state.settings.tenantId, state.settings.outletName]);
 
   useEffect(() => {
     if (!isTakeItLabBridgeActive) {
@@ -267,6 +272,23 @@ export default function App() {
               tenantId: 'irama-kopi-7f9a2c',
               outletName: 'Irama Kopi',
               receiptFooter: 'Terima kasih telah berkunjung ke Irama Kopi.',
+            },
+          });
+        } else if (urlBrand === 'takeitlab') {
+          setState({
+            ...normalized,
+            settings: {
+              ...normalized.settings,
+              tenantId:
+                normalized.settings.tenantId === 'irama-kopi-7f9a2c' ||
+                normalized.settings.tenantId === 'kasir-in-main'
+                  ? 'take-it-lab-main'
+                  : normalized.settings.tenantId || 'take-it-lab-main',
+              outletName:
+                normalized.settings.outletName === 'Irama Kopi' ||
+                normalized.settings.outletName === 'Kasir-In'
+                  ? 'Take It Lab'
+                  : normalized.settings.outletName || 'Take It Lab',
             },
           });
         } else {
