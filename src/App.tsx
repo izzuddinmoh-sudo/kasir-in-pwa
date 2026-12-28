@@ -6,9 +6,6 @@ import type {
   BundleDeductionSnapshot,
   CartItem,
   ChannelPricingMap,
-  ConsignmentPaymentMethod,
-  ConsignmentRecord,
-  CostMethod,
   HeldBill,
   ItemModifiers,
   MenuItem,
@@ -33,14 +30,12 @@ import {
   confirmTakeItLabOrderAndStamp,
   type TakeItLabOrder,
 } from './lib/takeItLabBridge';
-import { DEMO_STAFF_CREDENTIALS, updateOwnerPin } from './lib/security';
+import { updateOwnerPin } from './lib/security';
 import {
   buildOrderNumber,
   calculateCartTax,
   calculateItemHpp,
-  channelLabel,
   classifyStock,
-  defaultChannelPricing,
   formatRupiah,
   resolveEffectivePrice,
 } from './lib/format';
@@ -90,13 +85,16 @@ const ROUTE_TITLES: Record<SidebarRoute, string> = {
   settings: 'Pengaturan',
 };
 
-function getUrlBrandOverride(): 'kasir-in' | 'takeitlab' | null {
+type BrandOverride = 'kasir-in' | 'takeitlab' | 'irama-kopi' | null;
+
+function getUrlBrandOverride(): BrandOverride {
   if (typeof window === 'undefined') return null;
   try {
     const url = new URL(window.location.href);
     const brand = (url.searchParams.get('brand') || '').toLowerCase();
     if (brand === 'kasir-in') return 'kasir-in';
     if (brand === 'takeitlab' || brand === 'take-it-lab') return 'takeitlab';
+    if (brand === 'irama-kopi' || brand === 'irama') return 'irama-kopi';
     return null;
   } catch {
     return null;
@@ -196,11 +194,13 @@ export default function App() {
   );
 
   const isTakeItLabBridgeActive =
-    urlBrand !== 'kasir-in' &&
-    state.settings.tenantId !== 'irama-kopi-7f9a2c' &&
-    (state.settings.tenantId === 'take-it-lab' ||
-      state.settings.tenantId === 'take-it-lab-main' ||
-      (state.settings.outletName || '').toLowerCase().includes('take it lab'));
+    urlBrand === 'takeitlab' ||
+    (urlBrand !== 'kasir-in' &&
+      urlBrand !== 'irama-kopi' &&
+      state.settings.tenantId !== 'irama-kopi-7f9a2c' &&
+      (state.settings.tenantId === 'take-it-lab' ||
+        state.settings.tenantId === 'take-it-lab-main' ||
+        (state.settings.outletName || '').toLowerCase().includes('take it lab')));
 
   useEffect(() => {
     if (!isTakeItLabBridgeActive) {
@@ -258,6 +258,16 @@ export default function App() {
                 'Terima kasih telah berkunjung ke Take It Lab.'
                   ? 'Terima kasih telah berkunjung.'
                   : normalized.settings.receiptFooter,
+            },
+          });
+        } else if (urlBrand === 'irama-kopi') {
+          setState({
+            ...normalized,
+            settings: {
+              ...normalized.settings,
+              tenantId: 'irama-kopi-7f9a2c',
+              outletName: 'Irama Kopi',
+              receiptFooter: 'Terima kasih telah berkunjung ke Irama Kopi.',
             },
           });
         } else {
@@ -1071,7 +1081,12 @@ export default function App() {
                 )}
               </div>
               <p className="text-[11px] text-[#565E59] truncate">
-                {state.settings.outletName} · {isPreviewLocked ? 'Read-Only Preview Terkunci' : activeShift ? `Shift aktif: ${activeShift.cashierName}` : 'Belum ada shift aktif'}
+                {state.settings.outletName} ·{' '}
+                {isPreviewLocked
+                  ? 'Read-Only Preview Terkunci'
+                  : activeShift
+                    ? `Shift aktif: ${activeShift.cashierName}`
+                    : 'Belum ada shift aktif'}
               </p>
             </div>
           </div>
@@ -1364,7 +1379,12 @@ export default function App() {
             activeRoute !== 'reports' &&
             mode === 'owner' && (
               <ManagementViews
-                section={activeRoute as Exclude<SidebarRoute, 'pos' | 'purchases' | 'consignment' | 'finance' | 'shift' | 'mgmt_staff' | 'reports'>}
+                section={
+                  activeRoute as Exclude<
+                    SidebarRoute,
+                    'pos' | 'purchases' | 'consignment' | 'finance' | 'shift' | 'mgmt_staff' | 'reports'
+                  >
+                }
                 state={state}
                 pendingSyncCount={pendingSyncCount}
                 onUpdateState={(updater) => setState(updater)}
@@ -1380,7 +1400,7 @@ export default function App() {
                   toast('Antrean offline dibersihkan.');
                 }}
                 onUpdatePin={async (newPin) => {
-                  await updateOwnerPin(newPin);
+                  await updateOwnerPin('', newPin);
                   toast('PIN Owner diperbarui.');
                 }}
                 onToast={toast}
@@ -1398,16 +1418,14 @@ export default function App() {
           demoModeEnabled={state.settings.demoModeEnabled !== false}
           initialStaffId={activeStaff?.id}
           onStaffAuthenticated={handleStaffAuthenticated}
-          onFailedAttempt={(staffName, remainingAttempts, locked) => {
+          onFailedAttempt={(staffName) => {
             setState((prev) => ({
               ...prev,
               auditLogs: appendAudit(
                 prev,
                 'staff_login_failed',
                 staffName,
-                locked
-                  ? `Percobaan kode staf "${staffName}" gagal berulang (terkunci).`
-                  : `Percobaan kode staf "${staffName}" gagal (sisa ${remainingAttempts}).`
+                `Percobaan kode staf "${staffName}" gagal.`
               ),
             }));
           }}
@@ -1436,11 +1454,14 @@ export default function App() {
           promos={state.promos}
           targetMarginPct={state.settings.targetMarginPct}
           onClose={() => setPriceEditorItemId(null)}
-          onSave={(itemId, updates: {
-            sell_price: number;
-            channel_pricing: ChannelPricingMap;
-            taxMode?: TaxMode;
-          }) => {
+          onSave={(
+            itemId,
+            updates: {
+              sell_price: number;
+              channel_pricing: ChannelPricingMap;
+              taxMode?: TaxMode;
+            }
+          ) => {
             setState((prev) => ({
               ...prev,
               items: prev.items.map((i) =>
@@ -1464,9 +1485,11 @@ export default function App() {
       {/* PIN Modal */}
       {pinRequest && (
         <PinModal
+          open={true}
           title={pinRequest.title}
           description={pinRequest.description}
-          onClose={() => setPinRequest(null)}
+          onCancel={() => setPinRequest(null)}
+          onFailedAttempt={() => {}}
           onSuccess={() => {
             const cb = pinRequest.onAuthorized;
             setPinRequest(null);
