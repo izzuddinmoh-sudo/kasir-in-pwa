@@ -1,397 +1,202 @@
-name: Build APK TAKE IT LAB
+name: Build Android APK (WebView Direct)
 
 on:
   workflow_dispatch:
+    inputs:
+      app_name:
+        description: 'Nama aplikasi di layar HP'
+        required: true
+        default: 'Kasir-In'
+      package_id:
+        description: 'Package ID Android'
+        required: true
+        default: 'io.github.izzuddinmoh_sudo.kasir_in_pwa'
+      brand_query:
+        description: 'Parameter brand di URL (?brand=...)'
+        required: true
+        default: 'kasir-in'
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 35
+    env:
+      KEYSTORE_PASS: kasir123
+      KEY_ALIAS: kasir
+      ANDROID_SDK_ROOT: /home/runner/android-sdk
+      ANDROID_HOME: /home/runner/android-sdk
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 20
-
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
-
-      - name: Build PWA (TAKE IT LAB)
-        env:
-          VITE_TIL_API_KEY: ${{ secrets.VITE_TIL_API_KEY }}
-          VITE_TIL_AUTH_DOMAIN: ${{ secrets.VITE_TIL_AUTH_DOMAIN }}
-          VITE_TIL_PROJECT_ID: ${{ secrets.VITE_TIL_PROJECT_ID }}
-          VITE_TIL_APP_ID: ${{ secrets.VITE_TIL_APP_ID }}
-        run: npm run build
-
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Build WebView APK (TAKE IT LAB)
+      - name: Cache SDK & Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            /home/runner/android-sdk
+          key: webview-gradle-v6-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+
+      - name: Install Android SDK (35)
         run: |
-          set -e
-          export ANDROID_HOME=/opt/android-sdk
-          export ANDROID_SDK_ROOT=$ANDROID_HOME
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-
-          if [ ! -f "public/pwa-512x512.png" ]; then
-            echo "ERROR: public/pwa-512x512.png tidak ditemukan"
-            exit 1
+          set -euo pipefail
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+            rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/cmdtools/cmdline-tools "$ANDROID_SDK_ROOT/cmdline-tools/latest"
           fi
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          curl -sSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
-          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
-          mv /tmp/cmdtools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+      - name: Build signed release APK
+        run: |
+          set -euo pipefail
+          APP_NAME="${{ github.event.inputs.app_name || 'Kasir-In' }}"
+          PKG_ID="${{ github.event.inputs.package_id || 'io.github.izzuddinmoh_sudo.kasir_in_pwa' }}"
+          BRAND_QUERY="${{ github.event.inputs.brand_query || 'kasir-in' }}"
+          URL="https://izzuddinmoh-sudo.github.io/kasir-in-pwa/?brand=${BRAND_QUERY}"
+          PKG_PATH="$(echo "$PKG_ID" | tr '.' '/')"
 
-          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
-          sdkmanager --sdk_root="$ANDROID_HOME" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
+          rm -rf twa-app apk-out
+          mkdir -p "twa-app/app/src/main/java/$PKG_PATH" "twa-app/app/src/main/res/values"
+          cd twa-app
 
-          rm -rf til-android
-          mkdir -p til-android/app/src/main/java/id/takeitlab/kasir
-          mkdir -p til-android/app/src/main/res/values
-          mkdir -p til-android/app/src/main/res/xml
-          mkdir -p til-android/app/src/main/res/drawable
-          mkdir -p til-android/app/src/main/res/mipmap-anydpi-v26
-          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            mkdir -p "til-android/app/src/main/res/mipmap-$d"
-          done
-
-          if command -v convert >/dev/null 2>&1; then
-            convert public/pwa-512x512.png -resize 512x512 til-android/app/src/main/res/drawable/til_logo.png
-          else
-            cp public/pwa-512x512.png til-android/app/src/main/res/drawable/til_logo.png
-          fi
-
-          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            cp til-android/app/src/main/res/drawable/til_logo.png "til-android/app/src/main/res/mipmap-$d/ic_launcher.png"
-            cp til-android/app/src/main/res/drawable/til_logo.png "til-android/app/src/main/res/mipmap-$d/ic_launcher_round.png"
-          done
-
-          cat <<'EOF' > til-android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-            <background android:drawable="@color/til_bg_dark" />
-            <foreground android:drawable="@drawable/til_logo" />
-          </adaptive-icon>
-          EOF
-
-          cp til-android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
-             til-android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
-
-          cat <<EOF > til-android/gradle.properties
-          android.useAndroidX=true
-          org.gradle.java.home=${JAVA_HOME}
-          EOF
-
-          cat <<'EOF' > til-android/settings.gradle
-          rootProject.name = "TakeItLabKasir"
+          cat <<EOF > settings.gradle
+          rootProject.name = 'KasirInApp'
           include ':app'
           EOF
 
-          cat <<'EOF' > til-android/build.gradle
+          cat <<EOF > build.gradle
           buildscript {
-            repositories {
-              google()
-              mavenCentral()
-            }
-            dependencies {
-              classpath 'com.android.tools.build:gradle:8.5.2'
-            }
+            repositories { google(); mavenCentral() }
+            dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
           }
           allprojects {
-            repositories {
-              google()
-              mavenCentral()
-            }
+            repositories { google(); mavenCentral() }
           }
           EOF
 
-          cat <<'EOF' > til-android/app/build.gradle
-          plugins {
-            id 'com.android.application'
-          }
+          cat <<EOF > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+
+          cat <<EOF > local.properties
+          sdk.dir=$ANDROID_SDK_ROOT
+          EOF
+
+          cat <<EOF > app/build.gradle
+          plugins { id 'com.android.application' }
           android {
-            namespace "id.takeitlab.kasir"
-            compileSdk 34
+            namespace '$PKG_ID'
+            compileSdk 35
             defaultConfig {
-              applicationId "id.takeitlab.kasir"
-              minSdk 23
-              targetSdk 34
-              versionCode 4
-              versionName "1.1.0-til-bt"
+              applicationId '$PKG_ID'
+              minSdk 21
+              targetSdk 35
+              versionCode 7
+              versionName '1.0.6'
+            }
+            signingConfigs {
+              release {
+                storeFile file('../android.keystore')
+                storePassword '$KEYSTORE_PASS'
+                keyAlias '$KEY_ALIAS'
+                keyPassword '$KEYSTORE_PASS'
+              }
             }
             buildTypes {
               release {
+                signingConfig signingConfigs.release
                 minifyEnabled false
               }
             }
           }
-          configurations.all {
-            exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
-            exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
-            resolutionStrategy {
-              force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
-            }
-          }
-          dependencies {
-            implementation 'androidx.appcompat:appcompat:1.7.0'
-            implementation 'androidx.webkit:webkit:1.11.0'
-          }
           EOF
 
-          cat <<'EOF' > til-android/app/src/main/res/values/colors.xml
+          cat <<EOF > app/src/main/res/values/strings.xml
           <resources>
-            <color name="til_bg_dark">#0F172A</color>
+            <string name="app_name">$APP_NAME</string>
           </resources>
           EOF
 
-          cat <<'EOF' > til-android/app/src/main/res/values/strings.xml
-          <resources>
-            <string name="app_name">Kasir In - Take It Lab</string>
-          </resources>
-          EOF
+          ICON_SRC=""
+          for f in ../public/pwa-512x512.png ../public/pwa-192x192.png ../public/android-chrome-512x512.png ../src/assets/pwa-512x512.png; do
+            if [ -f "$f" ]; then
+              ICON_SRC="$f"
+              break
+            fi
+          done
 
-          cat <<'EOF' > til-android/app/src/main/res/values/styles.xml
-          <resources>
-            <style name="Theme.TakeItLab" parent="Theme.AppCompat.Light.NoActionBar">
-              <item name="android:windowBackground">@color/til_bg_dark</item>
-            </style>
-          </resources>
-          EOF
+          if [ -z "$ICON_SRC" ]; then
+            curl -fsSL "https://izzuddinmoh-sudo.github.io/kasir-in-pwa/pwa-512x512.png" -o /tmp/icon-src.png || true
+            if [ -s /tmp/icon-src.png ]; then
+              ICON_SRC="/tmp/icon-src.png"
+            fi
+          fi
 
-          cat <<'EOF' > til-android/app/src/main/res/xml/network_security_config.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <network-security-config>
-            <base-config cleartextTrafficPermitted="true" />
-          </network-security-config>
-          EOF
+          for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "app/src/main/res/$d"
+            if [ -n "$ICON_SRC" ] && [ -f "$ICON_SRC" ]; then
+              cp -f "$ICON_SRC" "app/src/main/res/$d/ic_launcher.png"
+              cp -f "$ICON_SRC" "app/src/main/res/$d/ic_launcher_round.png"
+            fi
+          done
 
-          cat <<'EOF' > til-android/app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <uses-permission android:name="android.permission.INTERNET" />
-            <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-            <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-            <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-            <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
-            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+          cat <<'EOF' > "app/src/main/java/$PKG_PATH/MainActivity.java"
+          package __PKG_ID__;
 
-            <queries>
-              <package android:name="ru.a402d.rawbtprinter" />
-            </queries>
-
-            <application
-              android:label="@string/app_name"
-              android:icon="@mipmap/ic_launcher"
-              android:roundIcon="@mipmap/ic_launcher_round"
-              android:theme="@style/Theme.TakeItLab"
-              android:usesCleartextTraffic="true"
-              android:networkSecurityConfig="@xml/network_security_config">
-              <activity
-                android:name=".MainActivity"
-                android:exported="true"
-                android:configChanges="orientation|screenSize|keyboardHidden">
-                <intent-filter>
-                  <action android:name="android.intent.action.MAIN" />
-                  <category android:name="android.intent.category.LAUNCHER" />
-                </intent-filter>
-              </activity>
-            </application>
-          </manifest>
-          EOF
-
-          cat <<'EOF' > til-android/app/src/main/java/id/takeitlab/kasir/MainActivity.java
-          package id.takeitlab.kasir;
-
-          import android.Manifest;
-          import android.bluetooth.BluetoothAdapter;
-          import android.bluetooth.BluetoothDevice;
-          import android.bluetooth.BluetoothSocket;
+          import android.app.Activity;
           import android.content.Intent;
-          import android.content.pm.PackageManager;
+          import android.graphics.Color;
           import android.net.Uri;
-          import android.os.Build;
           import android.os.Bundle;
-          import android.util.Base64;
-          import android.webkit.JavascriptInterface;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.webkit.CookieManager;
+          import android.webkit.ValueCallback;
           import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
-          import androidx.appcompat.app.AppCompatActivity;
-          import androidx.core.app.ActivityCompat;
-          import androidx.core.content.ContextCompat;
-          import java.io.OutputStream;
-          import java.nio.charset.StandardCharsets;
-          import java.util.ArrayList;
-          import java.util.List;
-          import java.util.Set;
-          import java.util.UUID;
-          import java.util.concurrent.ExecutorService;
-          import java.util.concurrent.Executors;
-          import org.json.JSONArray;
-          import org.json.JSONObject;
+          import android.widget.FrameLayout;
+          import android.widget.ProgressBar;
 
-          public class MainActivity extends AppCompatActivity {
-            private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+          public class MainActivity extends Activity {
+            private static final String TARGET_URL = "__TARGET_URL__";
+            private static final int FILE_CHOOSER_REQUEST = 1001;
+
             private WebView webView;
-            private final ExecutorService printExecutor = Executors.newSingleThreadExecutor();
+            private ProgressBar progressBar;
+            private ValueCallback<Uri[]> filePathCallback;
+            private boolean hadError = false;
 
             @Override
             protected void onCreate(Bundle savedInstanceState) {
               super.onCreate(savedInstanceState);
-              requestBtPermissions();
+
+              FrameLayout root = new FrameLayout(this);
+              root.setBackgroundColor(Color.parseColor("#0f172a"));
 
               webView = new WebView(this);
-              setContentView(webView);
-
-              WebSettings s = webView.getSettings();
-              s.setJavaScriptEnabled(true);
-              s.setDomStorageEnabled(true);
-              s.setDatabaseEnabled(true);
-              s.setMediaPlaybackRequiresUserGesture(false);
-              s.setCacheMode(WebSettings.LOAD_DEFAULT);
-
-              webView.addJavascriptInterface(new PrinterBridge(), "AndroidPrinterBridge");
-
-              webView.setWebViewClient(new WebViewClient() {
-                @Override
-                public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                  if (url.startsWith("rawbt:") || url.startsWith("intent:") || url.startsWith("mailto:") || url.startsWith("tel:")) {
-                    try {
-                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                    } catch (Exception ignored) {}
-                    return true;
-                  }
-                  return false;
-                }
-              });
-
-              webView.setWebChromeClient(new WebChromeClient());
-              webView.loadUrl("https://izzuddinmoh-sudo.github.io/kasir-in-pwa/");
-            }
-
-            private void requestBtPermissions() {
-              List<String> needed = new ArrayList<>();
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                  needed.add(Manifest.permission.BLUETOOTH_CONNECT);
-                }
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
-                  needed.add(Manifest.permission.BLUETOOTH_SCAN);
-                }
-              } else {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                  needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
-                }
-              }
-              if (!needed.isEmpty()) {
-                ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), 101);
-              }
-            }
-
-            private boolean hasConnectPermission() {
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                return ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
-              }
-              return true;
-            }
-
-            public class PrinterBridge {
-              @JavascriptInterface
-              public String listPairedPrinters() {
-                JSONArray arr = new JSONArray();
-                try {
-                  BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-                  if (adapter == null || !hasConnectPermission()) return arr.toString();
-                  Set<BluetoothDevice> devices = adapter.getBondedDevices();
-                  if (devices != null) {
-                    for (BluetoothDevice d : devices) {
-                      JSONObject obj = new JSONObject();
-                      obj.put("name", d.getName() != null ? d.getName() : "Printer");
-                      obj.put("mac", d.getAddress());
-                      arr.put(obj);
-                    }
-                  }
-                } catch (Exception ignored) {}
-                return arr.toString();
-              }
-
-              @JavascriptInterface
-              public void printText(final String mac, final String text) {
-                byte[] data = (text + "\n\n\n").getBytes(StandardCharsets.UTF_8);
-                sendBytes(mac, data);
-              }
-
-              @JavascriptInterface
-              public void printBase64(final String mac, final String base64EscPos) {
-                try {
-                  byte[] data = Base64.decode(base64EscPos, Base64.DEFAULT);
-                  sendBytes(mac, data);
-                } catch (Exception ignored) {}
-              }
-
-              private void sendBytes(final String mac, final byte[] data) {
-                printExecutor.execute(() -> {
-                  BluetoothSocket socket = null;
-                  try {
-                    BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-                    if (adapter == null || !hasConnectPermission() || mac == null || mac.trim().isEmpty()) return;
-                    if (adapter.isDiscovering()) adapter.cancelDiscovery();
-                    BluetoothDevice device = adapter.getRemoteDevice(mac.trim());
-                    socket = device.createRfcommSocketToServiceRecord(SPP_UUID);
-                    socket.connect();
-                    OutputStream os = socket.getOutputStream();
-                    os.write(data);
-                    os.flush();
-                    Thread.sleep(350);
-                  } catch (Exception ignored) {
-                  } finally {
-                    if (socket != null) {
-                      try { socket.close(); } catch (Exception ignored) {}
-                    }
-                  }
-                });
-              }
-            }
-
-            @Override
-            protected void onDestroy() {
-              printExecutor.shutdownNow();
-              super.onDestroy();
-            }
-
-            @Override
-            public void onBackPressed() {
-              if (webView != null && webView.canGoBack()) {
-                webView.goBack();
-              } else {
-                super.onBackPressed();
-              }
-            }
-          }
-          EOF
-
-          cd til-android
-          curl -sSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
-          unzip -q /tmp/gradle.zip -d /tmp/gradle
-          /tmp/gradle/gradle-8.7/bin/gradle assembleDebug --no-daemon
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: kasir-in-take-it-lab-apk
-          path: til-android/app/build/outputs/apk/debug/app-debug.apk
+              webView.
