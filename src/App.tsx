@@ -1519,9 +1519,63 @@ export default function App() {
 
           {activeRoute === 'mgmt_staff' && mode === 'owner' && (
             <StaffManagementView
-              state={state}
-              onUpdateState={(updater) => setState(updater)}
-              onToast={toast}
+              staff={state.staff}
+              onSaveStaff={(payload) => {
+                const nowIso = new Date().toISOString();
+                setState((prev) => {
+                  if (payload.id) {
+                    return {
+                      ...prev,
+                      staff: prev.staff.map((s) =>
+                        s.id === payload.id
+                          ? {
+                              ...s,
+                              ...payload,
+                              id: s.id,
+                              createdAt: s.createdAt,
+                            }
+                          : s
+                      ),
+                      auditLogs: appendAudit(
+                        prev,
+                        'staff_update',
+                        'Owner',
+                        `Memperbarui data staf "${payload.name}".`
+                      ),
+                    };
+                  }
+                  const newStaff: StaffMember = {
+                    id: `stf_${Date.now()}`,
+                    createdAt: nowIso,
+                    ...payload,
+                  };
+                  return {
+                    ...prev,
+                    staff: [newStaff, ...prev.staff],
+                    auditLogs: appendAudit(
+                      prev,
+                      'staff_create',
+                      'Owner',
+                      `Menambahkan staf "${payload.name}".`
+                    ),
+                  };
+                });
+              }}
+              onDeleteStaff={(id) => {
+                setState((prev) => {
+                  const target = prev.staff.find((s) => s.id === id);
+                  return {
+                    ...prev,
+                    staff: prev.staff.filter((s) => s.id !== id),
+                    auditLogs: appendAudit(
+                      prev,
+                      'staff_delete',
+                      'Owner',
+                      `Menghapus staf "${target?.name || id}".`
+                    ),
+                  };
+                });
+              }}
             />
           )}
 
