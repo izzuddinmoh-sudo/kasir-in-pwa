@@ -1201,33 +1201,6 @@ export default function App() {
             />
           )}
 
-          {activeRoute === 'purchases' && (
-            <OperationsViews
-              section="purchases"
-              state={state}
-              mode={mode}
-              activeStaff={activeStaff}
-              onRecordPurchase={(payload) => {
-                setState((prev) => {
-                  const res = applyStockPurchase(prev, payload);
-                  if (!res.ok) {
-                    toast(res.error);
-                    return prev;
-                  }
-                  toast('Pembelian supplier tersimpan.');
-                  return res.nextState;
-                });
-              }}
-              onAddCashMovement={() => {}}
-              onOpenShift={() => handleNavigate('shift')}
-              onCloseShift={() => {}}
-              onReviewShiftDiff={() => {}}
-              onAddReimbursement={() => {}}
-              onDecideReimbursement={() => {}}
-              onToast={toast}
-            />
-          )}
-
           {activeRoute === 'consignment' && (
             <ConsignmentView
               state={state}
@@ -1252,21 +1225,122 @@ export default function App() {
             />
           )}
 
-          {(activeRoute === 'finance' || activeRoute === 'shift') && (
+          {(activeRoute === 'purchases' ||
+            activeRoute === 'finance' ||
+            activeRoute === 'shift' ||
+            (activeRoute === 'settings' && mode === 'owner')) && (
             <OperationsViews
-              section={activeRoute === 'finance' ? 'finance' : 'shift'}
+              route={activeRoute}
               state={state}
               mode={mode}
-              activeStaff={activeStaff}
-              onRecordPurchase={() => {}}
-              onAddCashMovement={(mov) => {
+              pendingSyncCount={pendingSyncCount}
+              onAddPurchase={(payload) => {
+                const target =
+                  payload.targetType === 'ingredient'
+                    ? state.ingredients.find((x) => x.id === payload.targetId)
+                    : state.items.find((x) => x.id === payload.targetId);
+                if (!target) return;
+                const conv = payload.conversionFactor || 1;
+                const baseQty = payload.qty * conv;
+                const unitPricePerBase = conv > 0 ? payload.unitPrice / conv : payload.unitPrice;
+                const res = applyStockPurchase(state, {
+                  supplierName: payload.supplierName,
+                  targetType: payload.targetType,
+                  targetId: payload.targetId,
+                  qty: baseQty,
+                  unitPrice: unitPricePerBase,
+                  costMethod: payload.costMethod || state.settings.costMethod,
+                  note: payload.note,
+                  actor: payload.staffName || activeShift?.cashierName || state.settings.cashierName,
+                });
+                if (!res.ok) {
+                  toast(res.error);
+                  return;
+                }
+                const nowIso = new Date().toISOString();
+                setState(() => ({
+                  ...res.nextState,
+                  supplierPurchases: [
+                    {
+                      id: `pur_${Date.now()}`,
+                      supplierName: payload.supplierName,
+                      targetType: payload.targetType,
+                      targetId: target.id,
+                      targetName: target.name,
+                      unit: target.unit,
+                      inputQty: payload.qty,
+                      inputUnit: payload.inputUnit || target.unit,
+                      qty: baseQty,
+                      unitPrice: unitPricePerBase,
+                      totalCost: payload.qty * payload.unitPrice,
+                      receiptImage: payload.receiptImage,
+                      staffName: payload.staffName,
+                      note: payload.note,
+                      actor: activeShift?.cashierName || state.settings.cashierName,
+                      createdAt: nowIso,
+                    },
+                    ...res.nextState.supplierPurchases,
+                  ],
+                  financeEntries: payload.recordFinance
+                    ? [
+                        {
+                          id: `fin_${Date.now()}`,
+                          type: 'expense',
+                          amount: payload.qty * payload.unitPrice,
+                          category: 'Pembelian Supplier',
+                          note: `${payload.supplierName} · ${target.name}`,
+                          receiptImage: payload.receiptImage,
+                          staffName: payload.staffName,
+                          includeInCashDrawer: Boolean(activeShift && payload.includeInCashDrawer),
+                          shiftId: activeShift?.id,
+                          actor: activeShift?.cashierName || state.settings.cashierName,
+                          createdAt: nowIso,
+                        },
+                        ...res.nextState.financeEntries,
+                      ]
+                    : res.nextState.financeEntries,
+                }));
+              }}
+              onAddFinanceEntry={(payload) => {
+                const nowIso = new Date().toISOString();
+                const entryId = `fin_${Date.now()}`;
                 setState((prev) => ({
                   ...prev,
-                  cashMovements: [mov, ...prev.cashMovements],
+                  financeEntries: [
+                    {
+                      id: entryId,
+                      type: payload.type,
+                      amount: payload.amount,
+                      category: payload.category,
+                      note: payload.note,
+                      receiptImage: payload.receiptImage,
+                      staffName: payload.staffName,
+                      includeInCashDrawer: payload.includeInCashDrawer,
+                      shiftId: activeShift?.id,
+                      actor: activeShift?.cashierName || state.settings.cashierName,
+                      createdAt: nowIso,
+                    },
+                    ...prev.financeEntries,
+                  ],
+                  cashMovements:
+                    payload.includeInCashDrawer && activeShift
+                      ? [
+                          {
+                            id: `cm_${Date.now()}`,
+                            shiftId: activeShift.id,
+                            type: payload.type === 'income' ? 'in' : 'out',
+                            amount: payload.amount,
+                            reason: payload.category,
+                            note: payload.note,
+                            actor: activeShift.cashierName,
+                            createdAt: nowIso,
+                          },
+                          ...prev.cashMovements,
+                        ]
+                      : prev.cashMovements,
                 }));
-                toast('Mutasi kas tercatat.');
               }}
-              onOpenShift={(openingCash, cashierName) => {
+              onOpenShift={(cashierName, openingCash) => {
                 const newShift = {
                   id: `shift_${Date.now()}`,
                   cashierName,
@@ -1279,26 +1353,47 @@ export default function App() {
                   shifts: [newShift, ...prev.shifts],
                   settings: { ...prev.settings, cashierName },
                 }));
-                toast(`Shift dibuka untuk ${cashierName}.`);
               }}
-              onCloseShift={(shiftId, actualCash, note) => {
+              onRequestCloseShift={(actualCash, note, diffReason) => {
+                if (!activeShift) return;
+                const cashSales = state.transactions
+                  .filter(
+                    (t) =>
+                      t.shiftId === activeShift.id &&
+                      t.paymentMethod === 'cash' &&
+                      t.status === 'completed'
+                  )
+                  .reduce((sum, t) => sum + t.total, 0);
+                const cashIn = state.cashMovements
+                  .filter((m) => m.shiftId === activeShift.id && m.type === 'in')
+                  .reduce((sum, m) => sum + m.amount, 0);
+                const cashOut = state.cashMovements
+                  .filter((m) => m.shiftId === activeShift.id && m.type === 'out')
+                  .reduce((sum, m) => sum + m.amount, 0);
+                const expected = activeShift.openingCash + cashSales + cashIn - cashOut;
+                const diff = actualCash - expected;
+                const needsReview = Math.abs(diff) > state.settings.shiftDiffTolerance;
+
                 setState((prev) => ({
                   ...prev,
                   shifts: prev.shifts.map((s) =>
-                    s.id === shiftId
+                    s.id === activeShift.id
                       ? {
                           ...s,
                           status: 'closed',
                           closedAt: new Date().toISOString(),
                           closingCashActual: actualCash,
                           closingNote: note,
+                          cashDiff: diff,
+                          diffReason,
+                          needsReview,
                         }
                       : s
                   ),
                 }));
-                toast('Shift ditutup.');
+                toast(needsReview ? 'Shift ditutup dengan catatan selisih.' : 'Shift ditutup.');
               }}
-              onReviewShiftDiff={(shiftId, note) => {
+              onMarkShiftReviewed={(shiftId) => {
                 setState((prev) => ({
                   ...prev,
                   shifts: prev.shifts.map((s) =>
@@ -1306,51 +1401,119 @@ export default function App() {
                       ? {
                           ...s,
                           needsReview: false,
-                          reviewStatus: 'SUDAH DIREVIEW',
                           reviewedAt: new Date().toISOString(),
-                          reviewNote: note,
+                          reviewedBy: 'Owner',
                         }
                       : s
                   ),
                 }));
-                toast('Selisih shift ditandai sudah direview.');
               }}
-              onAddReimbursement={(payload: {
-                shiftId: string;
-                category: string;
-                amount: number;
-                method: ReimbursementMethod;
-                note: string;
-              }) => {
-                const rec: ShiftReimbursement = {
+              onRecordShiftReimbursement={({ shiftId, amount, method, note, markReviewed }) => {
+                const entry: ShiftReimbursement = {
                   id: `reimb_${Date.now()}`,
-                  shiftId: payload.shiftId,
-                  category: payload.category,
-                  amount: payload.amount,
-                  method: payload.method,
-                  note: payload.note,
-                  status: 'pending',
-                  requestedBy: activeStaff?.name || state.settings.cashierName,
+                  shiftId,
+                  category: 'Penggantian Kasir',
+                  amount,
+                  method,
+                  note: note || '',
+                  status: 'approved',
+                  requestedBy: 'Owner',
                   createdAt: new Date().toISOString(),
+                  recordedAt: new Date().toISOString(),
                 };
                 setState((prev) => ({
                   ...prev,
-                  reimbursements: [rec, ...(prev.reimbursements || [])],
-                }));
-                toast('Pengajuan reimbursement dikirim.');
-              }}
-              onDecideReimbursement={(id, decision) => {
-                setState((prev) => ({
-                  ...prev,
-                  reimbursements: (prev.reimbursements || []).map((r) =>
-                    r.id === id
-                      ? { ...r, status: decision, decidedAt: new Date().toISOString() }
-                      : r
+                  reimbursements: [entry, ...(prev.reimbursements || [])],
+                  shifts: prev.shifts.map((s) =>
+                    s.id === shiftId
+                      ? {
+                          ...s,
+                          reimbursements: [...(s.reimbursements || []), entry],
+                          needsReview: markReviewed ? false : s.needsReview,
+                          reviewedAt: markReviewed ? new Date().toISOString() : s.reviewedAt,
+                          reviewedBy: markReviewed ? 'Owner' : s.reviewedBy,
+                        }
+                      : s
                   ),
                 }));
-                toast(`Reimbursement ${decision}.`);
+                toast('Penggantian kasir tersimpan.');
               }}
-              onToast={toast}
+              onUpdateSettings={(patch) => {
+                setState((prev) => ({
+                  ...prev,
+                  settings: { ...prev.settings, ...patch },
+                }));
+              }}
+              onRecordPrinterTest={(station) => {
+                const nowIso = new Date().toISOString();
+                setState((prev) => ({
+                  ...prev,
+                  settings: {
+                    ...prev.settings,
+                    printers: {
+                      ...prev.settings.printers,
+                      [station]: {
+                        ...prev.settings.printers[station],
+                        lastTestedAt: nowIso,
+                      },
+                    },
+                  },
+                }));
+              }}
+              onChangePin={async (oldPin, newPin) => {
+                const res = await updateOwnerPin(oldPin, newPin);
+                return res.ok ? { ok: true } : { ok: false, error: res.error };
+              }}
+              onSyncOfflineQueue={async () => {
+                const res = await flushOfflineQueue();
+                await refreshQueueCount();
+                return res.flushed;
+              }}
+              onClearDemoCodes={() => {
+                setState((prev) => ({
+                  ...prev,
+                  settings: { ...prev.settings, demoModeEnabled: false },
+                }));
+              }}
+              onRestoreDemoCodes={() => {
+                setState((prev) => ({
+                  ...prev,
+                  settings: { ...prev.settings, demoModeEnabled: true },
+                }));
+              }}
+              onResetOperationalData={(options) => {
+                setPinRequest({
+                  title: 'Verifikasi PIN Owner',
+                  description: 'Masukkan PIN Owner untuk menghapus transaksi & riwayat shift dummy.',
+                  onAuthorized: () => {
+                    void clearOfflineQueue().then(() => refreshQueueCount());
+                    setState((prev) => ({
+                      ...prev,
+                      transactions: [],
+                      shifts: [],
+                      cashMovements: [],
+                      financeEntries: [],
+                      supplierPurchases: [],
+                      heldBills: [],
+                      stockLogs: [],
+                      reimbursements: [],
+                      ingredients: options.resetIngredientStock
+                        ? prev.ingredients.map((ing) => ({
+                            ...ing,
+                            stock: options.stockResetTarget === 'zero' ? 0 : ing.stock,
+                          }))
+                        : prev.ingredients,
+                      auditLogs: appendAudit(
+                        prev,
+                        'reset_transactions',
+                        'Owner',
+                        'Reset data operasional & transaksi dummy.'
+                      ),
+                    }));
+                    toast('Data operasional berhasil dibersihkan.');
+                  },
+                });
+              }}
             />
           )}
 
@@ -1373,37 +1536,386 @@ export default function App() {
             />
           )}
 
-          {OWNER_ROUTES.has(activeRoute) &&
-            activeRoute !== 'purchases' &&
-            activeRoute !== 'mgmt_staff' &&
-            activeRoute !== 'reports' &&
-            mode === 'owner' && (
+          {mode === 'owner' &&
+            (activeRoute === 'mgmt_items' ||
+              activeRoute === 'mgmt_categories' ||
+              activeRoute === 'mgmt_stock' ||
+              activeRoute === 'mgmt_opname' ||
+              activeRoute === 'mgmt_recipes' ||
+              activeRoute === 'mgmt_bundles' ||
+              activeRoute === 'mgmt_promos') && (
               <ManagementViews
-                section={
-                  activeRoute as Exclude<
-                    SidebarRoute,
-                    'pos' | 'purchases' | 'consignment' | 'finance' | 'shift' | 'mgmt_staff' | 'reports'
-                  >
-                }
+                route={activeRoute}
                 state={state}
-                pendingSyncCount={pendingSyncCount}
-                onUpdateState={(updater) => setState(updater)}
-                onOpenPriceEditor={(itemId) => setPriceEditorItemId(itemId)}
-                onFlushQueue={async () => {
-                  const res = await flushOfflineQueue();
-                  await refreshQueueCount();
-                  toast(`Sinkronisasi selesai: ${res.flushed} terkirim.`);
+                handlers={{
+                  onOpenPriceEditor: (itemId) => setPriceEditorItemId(itemId),
+                  onAddIngredient: (payload) => {
+                    const nowIso = new Date().toISOString();
+                    setState((prev) => ({
+                      ...prev,
+                      ingredients: [
+                        {
+                          id: `ing_${Date.now()}`,
+                          sku: `BHN-${prev.ingredients.length + 1}`,
+                          ...payload,
+                          updatedAt: nowIso,
+                        },
+                        ...prev.ingredients,
+                      ],
+                    }));
+                  },
+                  onRestockIngredient: (id, addQty, unitCost, note, costMethod, inputUnit, conv) => {
+                    const factor = conv || 1;
+                    const res = applyStockPurchase(state, {
+                      supplierName: 'Restok Langsung',
+                      targetType: 'ingredient',
+                      targetId: id,
+                      qty: addQty * factor,
+                      unitPrice: factor > 0 ? unitCost / factor : unitCost,
+                      costMethod: costMethod || state.settings.costMethod,
+                      note: note || (inputUnit ? `Satuan ${inputUnit}` : ''),
+                      actor: 'Owner',
+                    });
+                    if (res.ok) setState(res.nextState);
+                  },
+                  onUpdateIngredientMinStock: (id, minStock) => {
+                    setState((prev) => ({
+                      ...prev,
+                      ingredients: prev.ingredients.map((i) =>
+                        i.id === id ? { ...i, min_stock: minStock } : i
+                      ),
+                    }));
+                  },
+                  onDeleteIngredient: (id) => {
+                    setState((prev) => ({
+                      ...prev,
+                      ingredients: prev.ingredients.filter((i) => i.id !== id),
+                    }));
+                  },
+                  onSaveFinishedItem: (payload) => {
+                    const nowIso = new Date().toISOString();
+                    setState((prev) => {
+                      if (payload.id) {
+                        return {
+                          ...prev,
+                          items: prev.items.map((it) =>
+                            it.id === payload.id
+                              ? { ...it, ...payload, updatedAt: nowIso }
+                              : it
+                          ),
+                        };
+                      }
+                      const newItem: MenuItem = {
+                        id: `item_${Date.now()}`,
+                        name: payload.name,
+                        sku: payload.sku,
+                        barcode: payload.barcode,
+                        category: payload.category,
+                        station: payload.station,
+                        stock_type: 'finished',
+                        unit: payload.unit,
+                        sell_price: payload.sell_price,
+                        taxMode: payload.taxMode,
+                        stock: payload.stock,
+                        min_stock: payload.min_stock,
+                        batch_stock: 0,
+                        avg_cost_per_unit: payload.avg_cost_per_unit,
+                        recipe: [],
+                        has_drink_modifiers: payload.has_drink_modifiers,
+                        imageUrl: payload.imageUrl,
+                        updatedAt: nowIso,
+                      };
+                      return { ...prev, items: [newItem, ...prev.items] };
+                    });
+                  },
+                  onRestockFinishedItem: (id, addQty, unitCost, note, costMethod, inputUnit, conv) => {
+                    const factor = conv || 1;
+                    const res = applyStockPurchase(state, {
+                      supplierName: 'Restok Langsung',
+                      targetType: 'finished',
+                      targetId: id,
+                      qty: addQty * factor,
+                      unitPrice: factor > 0 ? unitCost / factor : unitCost,
+                      costMethod: costMethod || state.settings.costMethod,
+                      note: note || (inputUnit ? `Satuan ${inputUnit}` : ''),
+                      actor: 'Owner',
+                    });
+                    if (res.ok) setState(res.nextState);
+                  },
+                  onUpdateItemMinStock: (id, minStock) => {
+                    setState((prev) => ({
+                      ...prev,
+                      items: prev.items.map((i) =>
+                        i.id === id ? { ...i, min_stock: minStock } : i
+                      ),
+                    }));
+                  },
+                  onDeleteItem: (id) => {
+                    setState((prev) => ({
+                      ...prev,
+                      items: prev.items.filter((i) => i.id !== id),
+                    }));
+                  },
+                  onSaveCategory: (payload) => {
+                    setState((prev) => {
+                      if (payload.id) {
+                        return {
+                          ...prev,
+                          categories: prev.categories.map((c) =>
+                            c.id === payload.id
+                              ? { ...c, name: payload.name, slug: payload.slug }
+                              : c
+                          ),
+                        };
+                      }
+                      return {
+                        ...prev,
+                        categories: [
+                          ...prev.categories,
+                          { id: `cat_${Date.now()}`, name: payload.name, slug: payload.slug },
+                        ],
+                      };
+                    });
+                  },
+                  onDeleteCategory: (id) => {
+                    setState((prev) => ({
+                      ...prev,
+                      categories: prev.categories.filter((c) => c.id !== id),
+                    }));
+                  },
+                  onSaveRecipeItem: (payload) => {
+                    const nowIso = new Date().toISOString();
+                    setState((prev) => {
+                      if (payload.id) {
+                        return {
+                          ...prev,
+                          items: prev.items.map((it) =>
+                            it.id === payload.id ? { ...it, ...payload, updatedAt: nowIso } : it
+                          ),
+                        };
+                      }
+                      const newItem: MenuItem = {
+                        id: `rec_${Date.now()}`,
+                        name: payload.name,
+                        sku: `RCP-${prev.items.length + 1}`,
+                        barcode: '',
+                        category: payload.category,
+                        station: payload.station,
+                        stock_type: 'recipe',
+                        unit: payload.unit,
+                        sell_price: payload.sell_price,
+                        stock: 0,
+                        min_stock: 0,
+                        batch_stock: 0,
+                        avg_cost_per_unit: 0,
+                        recipe: payload.recipe,
+                        has_drink_modifiers: payload.has_drink_modifiers,
+                        imageUrl: payload.imageUrl,
+                        updatedAt: nowIso,
+                      };
+                      return { ...prev, items: [newItem, ...prev.items] };
+                    });
+                  },
+                  onProduceBatch: (itemId, qty, note) => {
+                    const target = state.items.find((i) => i.id === itemId);
+                    if (!target || target.stock_type !== 'recipe') {
+                      return { ok: false, error: 'Menu racikan tidak ditemukan.' };
+                    }
+                    const nextIngredients = state.ingredients.map((ig) => ({ ...ig }));
+                    for (const comp of target.recipe) {
+                      const ing = nextIngredients.find((x) => x.id === comp.ingredientId);
+                      const need = comp.qty * qty;
+                      if (!ing || ing.stock < need) {
+                        return {
+                          ok: false,
+                          error: `Stok ${ing?.name || 'bahan'} tidak mencukupi.`,
+                        };
+                      }
+                      ing.stock -= need;
+                    }
+                    const nowIso = new Date().toISOString();
+                    setState((prev) => ({
+                      ...prev,
+                      ingredients: nextIngredients,
+                      items: prev.items.map((it) =>
+                        it.id === itemId
+                          ? { ...it, batch_stock: (it.batch_stock || 0) + qty, updatedAt: nowIso }
+                          : it
+                      ),
+                      stockLogs: [
+                        {
+                          id: `sl_${Date.now()}`,
+                          targetType: 'recipe',
+                          targetId: target.id,
+                          targetName: target.name,
+                          unit: target.unit,
+                          direction: 'in',
+                          reason: 'production',
+                          qtyChange: qty,
+                          balanceAfter: (target.batch_stock || 0) + qty,
+                          note: note || 'Produksi batch',
+                          actor: 'Owner',
+                          createdAt: nowIso,
+                        },
+                        ...prev.stockLogs,
+                      ].slice(0, 500),
+                    }));
+                    return { ok: true };
+                  },
+                  onSaveBundleItem: (payload) => {
+                    const nowIso = new Date().toISOString();
+                    const normalTotal = payload.bundle_items.reduce((sum, b) => {
+                      const child = state.items.find((x) => x.id === b.itemId);
+                      return sum + (child ? child.sell_price * b.qty : 0);
+                    }, 0);
+                    const finalPrice =
+                      payload.pricingMode === 'fixed'
+                        ? payload.fixedPrice
+                        : Math.round(normalTotal * (1 - payload.discountPct / 100));
+
+                    setState((prev) => {
+                      if (payload.id) {
+                        return {
+                          ...prev,
+                          items: prev.items.map((it) =>
+                            it.id === payload.id
+                              ? {
+                                  ...it,
+                                  name: payload.name,
+                                  category: payload.category,
+                                  station: payload.station,
+                                  sell_price: finalPrice,
+                                  bundle_pricing_mode: payload.pricingMode,
+                                  bundle_discount_pct: payload.discountPct,
+                                  bundle_items: payload.bundle_items,
+                                  imageUrl: payload.imageUrl,
+                                  updatedAt: nowIso,
+                                }
+                              : it
+                          ),
+                        };
+                      }
+                      const newBundle: MenuItem = {
+                        id: `bnd_${Date.now()}`,
+                        name: payload.name,
+                        sku: `BND-${prev.items.length + 1}`,
+                        barcode: '',
+                        category: payload.category,
+                        station: payload.station,
+                        stock_type: 'bundle',
+                        unit: 'paket',
+                        sell_price: finalPrice,
+                        stock: 0,
+                        min_stock: 0,
+                        batch_stock: 0,
+                        avg_cost_per_unit: 0,
+                        recipe: [],
+                        bundle_pricing_mode: payload.pricingMode,
+                        bundle_discount_pct: payload.discountPct,
+                        bundle_items: payload.bundle_items,
+                        imageUrl: payload.imageUrl,
+                        updatedAt: nowIso,
+                      };
+                      return { ...prev, items: [newBundle, ...prev.items] };
+                    });
+                  },
+                  onSavePromo: (payload) => {
+                    setState((prev) => {
+                      if (payload.id) {
+                        return {
+                          ...prev,
+                          promos: prev.promos.map((p) =>
+                            p.id === payload.id ? { ...p, ...payload } : p
+                          ),
+                        };
+                      }
+                      return {
+                        ...prev,
+                        promos: [
+                          {
+                            id: `prm_${Date.now()}`,
+                            createdAt: new Date().toISOString(),
+                            ...payload,
+                          },
+                          ...prev.promos,
+                        ],
+                      };
+                    });
+                  },
+                  onTogglePromo: (id) => {
+                    setState((prev) => ({
+                      ...prev,
+                      promos: prev.promos.map((p) =>
+                        p.id === id ? { ...p, active: !p.active } : p
+                      ),
+                    }));
+                  },
+                  onDeletePromo: (id) => {
+                    setState((prev) => ({
+                      ...prev,
+                      promos: prev.promos.filter((p) => p.id !== id),
+                    }));
+                  },
+                  onSubmitOpname: (entries) => {
+                    const nowIso = new Date().toISOString();
+                    setState((prev) => {
+                      const nextIng = prev.ingredients.map((i) => ({ ...i }));
+                      const nextItems = prev.items.map((i) => ({ ...i }));
+                      const logs: StockLogEntry[] = [];
+
+                      for (const e of entries) {
+                        if (e.targetType === 'ingredient') {
+                          const ing = nextIng.find((x) => x.id === e.targetId);
+                          if (!ing) continue;
+                          const diff = e.physicalStock - ing.stock;
+                          ing.stock = e.physicalStock;
+                          ing.updatedAt = nowIso;
+                          logs.push({
+                            id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                            targetType: 'ingredient',
+                            targetId: ing.id,
+                            targetName: ing.name,
+                            unit: ing.unit,
+                            direction: diff >= 0 ? 'in' : 'out',
+                            reason: 'opname',
+                            qtyChange: diff,
+                            balanceAfter: ing.stock,
+                            note: e.note,
+                            actor: 'Owner',
+                            createdAt: nowIso,
+                          });
+                        } else {
+                          const it = nextItems.find((x) => x.id === e.targetId);
+                          if (!it) continue;
+                          const diff = e.physicalStock - it.stock;
+                          it.stock = e.physicalStock;
+                          it.updatedAt = nowIso;
+                          logs.push({
+                            id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                            targetType: 'finished',
+                            targetId: it.id,
+                            targetName: it.name,
+                            unit: it.unit,
+                            direction: diff >= 0 ? 'in' : 'out',
+                            reason: 'opname',
+                            qtyChange: diff,
+                            balanceAfter: it.stock,
+                            note: e.note,
+                            actor: 'Owner',
+                            createdAt: nowIso,
+                          });
+                        }
+                      }
+
+                      return {
+                        ...prev,
+                        ingredients: nextIng,
+                        items: nextItems,
+                        stockLogs: [...logs, ...prev.stockLogs].slice(0, 500),
+                      };
+                    });
+                  },
                 }}
-                onClearQueue={async () => {
-                  await clearOfflineQueue();
-                  await refreshQueueCount();
-                  toast('Antrean offline dibersihkan.');
-                }}
-                onUpdatePin={async (newPin) => {
-                  await updateOwnerPin('', newPin);
-                  toast('PIN Owner diperbarui.');
-                }}
-                onToast={toast}
               />
             )}
         </main>
