@@ -1,14 +1,16 @@
 import { initializeApp, getApp, getApps, type FirebaseApp } from 'firebase/app';
-import {
-  getFirestore,
-  doc,
-  setDoc,
-  type Firestore,
-} from 'firebase/firestore';
+import { getFirestore, doc, setDoc, type Firestore } from 'firebase/firestore';
 
 const env = import.meta.env as Record<string, string | undefined>;
 
-function pickConfig(prefix: 'VITE_FIREBASE_' | 'VITE_TIL_') {
+export interface FirebaseConfigInput {
+  apiKey: string;
+  authDomain?: string;
+  projectId: string;
+  appId: string;
+}
+
+function pickConfig(prefix: 'VITE_FIREBASE_' | 'VITE_TIL_'): FirebaseConfigInput {
   return {
     apiKey: env[`${prefix}API_KEY`]?.trim() || '',
     authDomain: env[`${prefix}AUTH_DOMAIN`]?.trim() || '',
@@ -17,40 +19,45 @@ function pickConfig(prefix: 'VITE_FIREBASE_' | 'VITE_TIL_') {
   };
 }
 
-function isValidConfig(cfg: {
-  apiKey: string;
-  authDomain: string;
-  projectId: string;
-  appId: string;
-}): boolean {
-  return Boolean(cfg.apiKey && cfg.projectId && cfg.appId);
+function isValidConfig(cfg?: Partial<FirebaseConfigInput> | null): cfg is FirebaseConfigInput {
+  return Boolean(cfg?.apiKey && cfg?.projectId && cfg?.appId);
 }
 
 const primaryConfig = pickConfig('VITE_FIREBASE_');
 const tilConfig = pickConfig('VITE_TIL_');
 
-// Fallback ke konfigurasi TIL jika default VITE_FIREBASE_* kosong saat build
 const defaultConfig = isValidConfig(primaryConfig) ? primaryConfig : tilConfig;
 
 export const isFirebaseConfigured = isValidConfig(defaultConfig);
 
+export function getFirebaseInitDiagnostics() {
+  return {
+    hasPrimaryEnv: isValidConfig(primaryConfig),
+    primaryProjectId: primaryConfig.projectId || '(empty)',
+    hasTilEnv: isValidConfig(tilConfig),
+    tilProjectId: tilConfig.projectId || '(empty)',
+    appNames: getApps().map((a) => a.name),
+  };
+}
+
 let defaultApp: FirebaseApp | null = null;
+let defaultDb: Firestore | null = null;
 
 export function getFirebaseApp(): FirebaseApp | null {
-  if (!isFirebaseConfigured) return null;
+  if (!isValidConfig(defaultConfig)) return null;
 
   if (defaultApp) return defaultApp;
 
-  if (getApps().length > 0) {
+  try {
     defaultApp = getApp();
     return defaultApp;
+  } catch {
+    // Belum ada [DEFAULT] app
   }
 
   defaultApp = initializeApp(defaultConfig);
   return defaultApp;
 }
-
-let defaultDb: Firestore | null = null;
 
 export function getFirestoreDb(): Firestore | null {
   const app = getFirebaseApp();
@@ -62,27 +69,40 @@ export function getFirestoreDb(): Firestore | null {
   return defaultDb;
 }
 
-// Instance terpisah khusus Take It Lab (jika VITE_TIL_* terisi & berbeda project)
 let tilApp: FirebaseApp | null = null;
 let tilDb: Firestore | null = null;
 
-export function getTakeItLabFirestoreDb(): Firestore | null {
-  if (!isValidConfig(tilConfig)) {
+export function getTakeItLabFirestoreDb(
+  overrideConfig?: Partial<FirebaseConfigInput>
+): Firestore | null {
+  const cfg = isValidConfig(overrideConfig) ? overrideConfig : tilConfig;
+
+  if (!isValidConfig(cfg)) {
     return getFirestoreDb();
   }
 
   const mainApp = getFirebaseApp();
   if (
     mainApp &&
-    mainApp.options.projectId === tilConfig.projectId &&
-    mainApp.options.appId === tilConfig.appId
+    mainApp.options.projectId === cfg.projectId &&
+    mainApp.options.appId === cfg.appId
   ) {
     return getFirestoreDb();
   }
 
   if (!tilApp) {
     const existing = getApps().find((a) => a.name === 'take-it-lab');
-    tilApp = existing ?? initializeApp(tilConfig, 'take-it-lab');
+    tilApp =
+      existing ??
+      initializeApp(
+        {
+          apiKey: cfg.apiKey,
+          authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
+          projectId: cfg.projectId,
+          appId: cfg.appId,
+        },
+        'take-it-lab'
+      );
   }
 
   if (!tilDb) {
@@ -191,7 +211,8 @@ export async function flushOfflineQueue(
 
     const db = resolveDbForTenant(item.tenantId);
     if (!db) {
-      lastError = 'Firebase belum terkonfigurasi untuk tenant ini.';
+      const diag = getFirebaseInitDiagnostics();
+      lastError = `Firebase belum terkonfigurasi untuk tenant ${item.tenantId} (primary=${diag.primaryProjectId}, til=${diag.tilProjectId}).`;
       remaining.push({
         ...item,
         attempts: item.attempts + 1,
@@ -201,18 +222,11 @@ export async function flushOfflineQueue(
     }
 
     try {
-      const ref = doc(
-        db,
-        'tenants',
-        item.tenantId,
-        item.collectionName,
-        item.docId
-      );
+      const ref = doc(db, 'tenants', item.tenantId, item.collectionName, item.docId);
       await setDoc(ref, item.payload, { merge: true });
       syncedCount += 1;
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : String(err || 'Gagal sync');
+      const msg = err instanceof Error ? err.message : String(err || 'Gagal sync');
       lastError = msg;
       remaining.push({
         ...item,
