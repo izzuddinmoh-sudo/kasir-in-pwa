@@ -1,10 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Delete, Lock, X } from 'lucide-react';
-import {
-  getRemainingLockSeconds,
-  loadPinAuthState,
-  verifyOwnerPin,
-} from '../lib/security';
+import { Delete, X } from 'lucide-react';
+import { verifyOwnerPin } from '../lib/security';
 
 interface PinModalProps {
   open: boolean;
@@ -12,8 +8,8 @@ interface PinModalProps {
   description: string;
   onSuccess: () => void;
   onCancel: () => void;
-  onFailedAttempt: (attemptsLeft: number) => void;
-  onLocked: (seconds: number) => void;
+  onFailedAttempt?: (attemptsLeft: number) => void;
+  onLocked?: (seconds: number) => void;
 }
 
 export function PinModal({
@@ -23,11 +19,9 @@ export function PinModal({
   onSuccess,
   onCancel,
   onFailedAttempt,
-  onLocked,
 }: PinModalProps) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
-  const [lockSeconds, setLockSeconds] = useState(0);
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
@@ -35,60 +29,66 @@ export function PinModal({
       setPin('');
       setError('');
       setChecking(false);
-      return;
     }
-    const auth = loadPinAuthState();
-    setLockSeconds(getRemainingLockSeconds(auth));
   }, [open]);
 
   useEffect(() => {
-    if (!open || lockSeconds <= 0) return;
-    const timer = window.setInterval(() => {
-      const rem = getRemainingLockSeconds(loadPinAuthState());
-      setLockSeconds(rem);
-      if (rem === 0) setError('');
-    }, 500);
-    return () => window.clearInterval(timer);
-  }, [open, lockSeconds]);
-
-  useEffect(() => {
     if (!open) return;
+
+    const submitPin = async (value: string) => {
+      if (value.length < 4 || checking) return;
+      setChecking(true);
+      try {
+        const result = await verifyOwnerPin(value);
+        if (result.ok) {
+          setPin('');
+          setError('');
+          onSuccess();
+          return;
+        }
+        setPin('');
+        setError('PIN salah. Silakan coba lagi.');
+        onFailedAttempt?.(0);
+      } finally {
+        setChecking(false);
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onCancel();
         return;
       }
-      if (lockSeconds > 0 || checking) return;
+      if (checking) return;
       if (/^\d$/.test(e.key)) {
         setPin((prev) => (prev.length < 8 ? prev + e.key : prev));
         setError('');
       } else if (e.key === 'Backspace') {
         setPin((prev) => prev.slice(0, -1));
       } else if (e.key === 'Enter' && pin.length >= 4) {
-        void submit(pin);
+        void submitPin(pin);
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, [open, checking, pin, onCancel, onSuccess, onFailedAttempt]);
 
   if (!open) return null;
 
-  const isLocked = lockSeconds > 0;
-
   const appendDigit = (digit: string) => {
-    if (isLocked || checking) return;
+    if (checking) return;
     setError('');
     setPin((prev) => (prev.length < 8 ? prev + digit : prev));
   };
 
   const removeDigit = () => {
-    if (isLocked || checking) return;
+    if (checking) return;
     setPin((prev) => prev.slice(0, -1));
   };
 
   const submit = async (value: string) => {
-    if (value.length < 4 || isLocked || checking) return;
+    if (value.length < 4 || checking) return;
     setChecking(true);
     try {
       const result = await verifyOwnerPin(value);
@@ -96,16 +96,11 @@ export function PinModal({
         setPin('');
         setError('');
         onSuccess();
-      } else if (result.locked) {
-        setPin('');
-        setLockSeconds(result.remainingSeconds);
-        setError(`Terlalu banyak percobaan salah. Terkunci sementara.`);
-        if (result.justLocked) onLocked(result.remainingSeconds);
-      } else {
-        setPin('');
-        setError(`PIN salah. Sisa percobaan: ${result.attemptsLeft}`);
-        onFailedAttempt(result.attemptsLeft);
+        return;
       }
+      setPin('');
+      setError('PIN salah. Silakan coba lagi.');
+      onFailedAttempt?.(0);
     } finally {
       setChecking(false);
     }
@@ -113,12 +108,16 @@ export function PinModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4 touch-manipulation"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pin-modal-title"
+      onClick={(e) => e.stopPropagation()}
     >
-      <div className="w-full max-w-xs rounded-t-2xl border border-[#E4E6E2] bg-white p-5 sm:rounded-2xl">
+      <div
+        className="w-full max-w-xs rounded-t-2xl border border-[#E4E6E2] bg-white p-5 shadow-2xl sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 id="pin-modal-title" className="text-base font-semibold text-[#141715]">
@@ -130,7 +129,7 @@ export function PinModal({
             type="button"
             onClick={onCancel}
             aria-label="Tutup modal PIN"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#565E59] hover:bg-[#F2F4F1] cursor-pointer"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#565E59] hover:bg-[#F2F4F1] cursor-pointer touch-manipulation"
           >
             <X className="h-4 w-4" />
           </button>
@@ -138,12 +137,7 @@ export function PinModal({
 
         {/* PIN display */}
         <div className="mt-5 flex h-12 items-center justify-center gap-2.5 rounded-xl border border-[#D8DCD6] bg-[#F6F7F5]">
-          {isLocked ? (
-            <span className="inline-flex items-center gap-1.5 text-sm font-medium text-[#991B1B] tabular-nums">
-              <Lock className="h-4 w-4" />
-              Terkunci {lockSeconds} dtk
-            </span>
-          ) : pin.length === 0 ? (
+          {pin.length === 0 ? (
             <span className="text-xs text-[#737C76]">Masukkan PIN Owner</span>
           ) : (
             Array.from({ length: pin.length }).map((_, idx) => (
@@ -168,38 +162,38 @@ export function PinModal({
             <button
               key={digit}
               type="button"
-              disabled={isLocked || checking}
+              disabled={checking}
               onClick={() => appendDigit(digit)}
-              className="flex h-12 items-center justify-center rounded-xl border border-[#E4E6E2] bg-white font-mono text-lg font-medium text-[#141715] transition-colors hover:bg-[#F2F4F1] active:scale-[0.98] disabled:opacity-45 cursor-pointer"
+              className="flex h-12 items-center justify-center rounded-xl border border-[#E4E6E2] bg-white font-mono text-lg font-medium text-[#141715] transition-colors hover:bg-[#F2F4F1] active:scale-[0.98] disabled:opacity-45 cursor-pointer touch-manipulation"
             >
               {digit}
             </button>
           ))}
           <button
             type="button"
-            disabled={isLocked || checking}
+            disabled={checking}
             onClick={() => {
               setPin('');
               setError('');
             }}
-            className="flex h-12 items-center justify-center rounded-xl border border-[#E4E6E2] bg-[#F6F7F5] text-xs font-medium text-[#565E59] hover:bg-[#EBEEEA] disabled:opacity-45 cursor-pointer"
+            className="flex h-12 items-center justify-center rounded-xl border border-[#E4E6E2] bg-[#F6F7F5] text-xs font-medium text-[#565E59] hover:bg-[#EBEEEA] disabled:opacity-45 cursor-pointer touch-manipulation"
           >
             Hapus
           </button>
           <button
             type="button"
-            disabled={isLocked || checking}
+            disabled={checking}
             onClick={() => appendDigit('0')}
-            className="flex h-12 items-center justify-center rounded-xl border border-[#E4E6E2] bg-white font-mono text-lg font-medium text-[#141715] transition-colors hover:bg-[#F2F4F1] active:scale-[0.98] disabled:opacity-45 cursor-pointer"
+            className="flex h-12 items-center justify-center rounded-xl border border-[#E4E6E2] bg-white font-mono text-lg font-medium text-[#141715] transition-colors hover:bg-[#F2F4F1] active:scale-[0.98] disabled:opacity-45 cursor-pointer touch-manipulation"
           >
             0
           </button>
           <button
             type="button"
-            disabled={isLocked || checking}
+            disabled={checking}
             onClick={removeDigit}
             aria-label="Hapus satu digit"
-            className="flex h-12 items-center justify-center rounded-xl border border-[#E4E6E2] bg-[#F6F7F5] text-[#141715] hover:bg-[#EBEEEA] disabled:opacity-45 cursor-pointer"
+            className="flex h-12 items-center justify-center rounded-xl border border-[#E4E6E2] bg-[#F6F7F5] text-[#141715] hover:bg-[#EBEEEA] disabled:opacity-45 cursor-pointer touch-manipulation"
           >
             <Delete className="h-4 w-4" />
           </button>
@@ -207,9 +201,9 @@ export function PinModal({
 
         <button
           type="button"
-          disabled={isLocked || checking || pin.length < 4}
+          disabled={checking || pin.length < 4}
           onClick={() => void submit(pin)}
-          className="mt-4 h-12 w-full rounded-xl bg-[#1B4332] text-sm font-semibold text-white transition-colors hover:bg-[#153527] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+          className="mt-4 h-12 w-full rounded-xl bg-[#1B4332] text-sm font-semibold text-white transition-colors hover:bg-[#153527] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer touch-manipulation"
         >
           {checking ? 'Memverifikasi...' : 'Verifikasi PIN'}
         </button>
