@@ -354,7 +354,7 @@ export default function App() {
     [tilOrders]
   );
 
-    const handleConfirmTilOrder = useCallback(
+  const handleConfirmTilOrder = useCallback(
     async (order: TakeItLabOrder) => {
       if (tilConfirmingId) return;
       setTilConfirmingId(order.id);
@@ -451,7 +451,6 @@ export default function App() {
       toast,
     ]
   );
-
 
   const refreshQueueCount = useCallback(async () => {
     const q = await getOfflineQueue();
@@ -1297,48 +1296,121 @@ export default function App() {
           {activeRoute === 'pos' && (
             <CashierView
               state={state}
-              mode={mode}
               activeTab={cashierTab}
               onTabChange={setCashierTab}
+              activeShift={activeShift}
               channel={channel}
               onChannelChange={handleChannelChange}
               cart={cart}
               tableLabel={tableLabel}
-              onTableLabelChange={setTableLabel}
               discount={discount}
+              onTableLabelChange={setTableLabel}
               onDiscountChange={setDiscount}
-              activeShift={activeShift}
-              activeStaff={activeStaff}
               onAddToCart={handleAddToCart}
               onUpdateCartQty={handleUpdateCartQty}
               onReplaceCartItem={handleReplaceCartItem}
               onClearCart={() => {
                 setCart([]);
                 setDiscount(0);
+                setTableLabel('');
               }}
               onHoldBill={handleHoldBill}
               onRecallBill={handleRecallBill}
-              onDeleteHeldBill={(id) =>
+              onDeleteBill={(id) =>
                 setState((prev) => ({
                   ...prev,
                   heldBills: prev.heldBills.filter((b) => b.id !== id),
                 }))
               }
               onCheckout={handleCheckout}
-              onRequestVoid={handleRequestVoid}
-              onOpenPrint={(tx, station) => {
-                setPrintTx(tx);
-                setPrintStation(station);
-              }}
-              onOpenPriceEditor={(itemId) => {
-                if (mode === 'owner') {
-                  setPriceEditorItemId(itemId);
-                } else {
-                  requestOwnerUnlock('pos');
+              onOpenPrintModal={(tx, station = 'customer') => {
+                if (!tx) {
+                  toast('Data transaksi tidak ditemukan untuk dicetak.');
+                  return;
                 }
+                setPrintStation(station);
+                setPrintTx(tx);
               }}
-              onOpenShift={() => handleNavigate('shift')}
-              onToast={toast}
+              onRequestVoid={handleRequestVoid}
+              onAddCashMovement={(payload) => {
+                if (!activeShift) {
+                  toast('Buka shift terlebih dahulu sebelum mencatat mutasi kas.');
+                  return;
+                }
+                const nowIso = new Date().toISOString();
+                const actor =
+                  sessionStaff?.name || activeStaff?.name || activeShift.cashierName;
+                setState((prev) => ({
+                  ...prev,
+                  cashMovements: [
+                    {
+                      id: `cm_${Date.now()}`,
+                      shiftId: activeShift.id,
+                      type: payload.type,
+                      amount: payload.amount,
+                      reason: payload.category,
+                      note: payload.note,
+                      actor,
+                      createdAt: nowIso,
+                    },
+                    ...prev.cashMovements,
+                  ],
+                  financeEntries: [
+                    {
+                      id: `fin_${Date.now()}`,
+                      type: payload.type === 'in' ? 'income' : 'expense',
+                      amount: payload.amount,
+                      category: payload.category,
+                      note: payload.note,
+                      includeInCashDrawer: true,
+                      shiftId: activeShift.id,
+                      actor,
+                      createdAt: nowIso,
+                    },
+                    ...prev.financeEntries,
+                  ],
+                }));
+                toast('Mutasi kas laci tersimpan.');
+              }}
+              onOpenShift={(openingCash, cashierName) => {
+                const newShift = {
+                  id: `shift_${Date.now()}`,
+                  cashierName,
+                  openedAt: new Date().toISOString(),
+                  openingCash,
+                  status: 'open' as const,
+                };
+                setState((prev) => ({
+                  ...prev,
+                  shifts: [newShift, ...prev.shifts],
+                  settings: { ...prev.settings, cashierName },
+                }));
+                toast(`Shift dibuka untuk ${cashierName}.`);
+              }}
+              onRequestCloseShift={({ actualCash, expectedCash, note, diffReason }) => {
+                if (!activeShift) return;
+                const diff = actualCash - expectedCash;
+                const needsReview = Math.abs(diff) > state.settings.shiftDiffTolerance;
+                setState((prev) => ({
+                  ...prev,
+                  shifts: prev.shifts.map((s) =>
+                    s.id === activeShift.id
+                      ? {
+                          ...s,
+                          status: 'closed',
+                          closedAt: new Date().toISOString(),
+                          closingCashActual: actualCash,
+                          closingNote: note,
+                          cashDiff: diff,
+                          diffReason,
+                          needsReview,
+                        }
+                      : s
+                  ),
+                }));
+                toast(needsReview ? 'Shift ditutup dengan catatan selisih.' : 'Shift ditutup.');
+              }}
+              toast={toast}
             />
           )}
 
