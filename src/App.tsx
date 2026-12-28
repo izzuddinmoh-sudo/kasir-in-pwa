@@ -22,7 +22,13 @@ import type {
   UserMode,
 } from './lib/types';
 import { createInitialState, normalizeLoadedState } from './lib/seed';
-import { clearOfflineQueue, getOfflineQueue, loadAppState, saveAppState } from './lib/db';
+import {
+  clearOfflineQueue,
+  getOfflineQueue,
+  loadAppState,
+  markOfflineQueueSynced,
+  saveAppState,
+} from './lib/db';
 import { flushOfflineQueue, queueTenantMutation } from './lib/firebase';
 import {
   subscribeTakeItLabOrders,
@@ -224,7 +230,7 @@ export default function App() {
     setToastMsg(msg);
     window.setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? '' : prev));
-    }, 2600);
+    }, 3600);
   }, []);
 
   const tilConfig = useMemo(
@@ -457,22 +463,91 @@ export default function App() {
     setPendingSyncCount(q.filter((e) => !e.synced).length);
   }, []);
 
+  const syncAllQueues = useCallback(
+    async (notifyOnEmpty = false): Promise<{ syncedCount: number; remainingCount: number; error?: string }> => {
+      const currentState = stateRef.current;
+      const tenantId = urlBrand
+        ? BRAND_TENANTS[urlBrand].tenantId
+        : currentState.settings.tenantId || BRAND_TENANTS['kasir-in'].tenantId;
+
+      const idbQueue = await getOfflineQueue();
+      const pendingIdb = idbQueue.filter((e) => !e.synced);
+
+      // Pastikan transaksi lokal yang belum tersinkron juga masuk ke antrean Firestore
+      const unsyncedTxs = currentState.transactions.filter(
+        (t) => t.status === 'completed' && !t.synced
+      );
+      for (const tx of unsyncedTxs) {
+        const alreadyQueued = pendingIdb.some(
+          (q) => q.collection === 'transactions' && q.docId === tx.id
+        );
+        if (!alreadyQueued) {
+          await queueTenantMutation({
+            tenantId,
+            collectionName: 'transactions',
+            docId: tx.id,
+            payload: tx as unknown as Record<string, unknown>,
+          });
+        }
+      }
+
+      const flushRes = await flushOfflineQueue(tenantId);
+
+      // Tandai item IndexedDB yang sudah tersinkron bila flush tidak menyisakan error
+      if (flushRes.remainingCount === 0 && pendingIdb.length > 0) {
+        await markOfflineQueueSynced(pendingIdb.map((item) => item.id));
+      } else if (flushRes.syncedCount > 0 && !flushRes.lastError) {
+        await clearOfflineQueue();
+      }
+
+      if (flushRes.syncedCount > 0 && !flushRes.lastError) {
+        const syncedIds = new Set(unsyncedTxs.map((t) => t.id));
+        if (syncedIds.size > 0) {
+          setState((prev) => ({
+            ...prev,
+            transactions: prev.transactions.map((t) =>
+              syncedIds.has(t.id) ? { ...t, synced: true } : t
+            ),
+          }));
+        }
+      }
+
+      await refreshQueueCount();
+
+      if (flushRes.lastError) {
+        toast(`Sync gagal: ${flushRes.lastError}`);
+        return {
+          syncedCount: flushRes.syncedCount,
+          remainingCount: flushRes.remainingCount,
+          error: flushRes.lastError,
+        };
+      }
+
+      if (flushRes.syncedCount > 0) {
+        toast(flushRes.message || `Tersinkron ${flushRes.syncedCount} data.`);
+      } else if (notifyOnEmpty) {
+        toast(flushRes.message || 'Tidak ada antrean offline.');
+      }
+
+      return {
+        syncedCount: flushRes.syncedCount,
+        remainingCount: flushRes.remainingCount,
+      };
+    },
+    [urlBrand, refreshQueueCount, toast]
+  );
+
   useEffect(() => {
     if (!hydrated) return;
 
     const runSync = () => {
-      void flushOfflineQueue().then((res) => {
-        void refreshQueueCount();
-        if (res.syncedCount > 0) {
-          toast(res.message);
-        }
-      });
+      void syncAllQueues(false);
     };
 
     runSync();
     window.addEventListener('online', runSync);
     return () => window.removeEventListener('online', runSync);
-  }, [hydrated, refreshQueueCount, toast]);
+  }, [hydrated, syncAllQueues]);
 
   useEffect(() => {
     if (mode !== 'owner') {
@@ -1019,20 +1094,26 @@ export default function App() {
 
     void queueTenantMutation({
       tenantId: effectiveTenantId,
-      collection: 'transactions',
-      operation: 'create',
-      role: mode,
+      collectionName: 'transactions',
       docId: tx.id,
-      payload: tx,
+      payload: tx as unknown as Record<string, unknown>,
     })
-      .then(() => flushOfflineQueue())
-      .then((res) => {
-        if (res.mode === 'firestore' && res.syncedCount > 0) {
+      .then(() => flushOfflineQueue(effectiveTenantId))
+      .then(async (res) => {
+        if (!res.lastError && res.syncedCount > 0) {
+          setState((prev) => ({
+            ...prev,
+            transactions: prev.transactions.map((t) =>
+              t.id === tx.id ? { ...t, synced: true } : t
+            ),
+          }));
           toast(`Transaksi ${orderNo} tersinkron ke Firestore.`);
-        } else if (res.mode === 'firestore' && res.pendingCount > 0) {
-          toast(`Tersimpan lokal (antrean: ${res.pendingCount}). Cek console Firestore.`);
+        } else if (res.lastError) {
+          toast(`Tersimpan lokal · Sync gagal: ${res.lastError}`);
+        } else if (res.remainingCount > 0) {
+          toast(`Tersimpan lokal (antrean: ${res.remainingCount}).`);
         }
-        return refreshQueueCount();
+        await refreshQueueCount();
       });
 
     setCart([]);
@@ -1681,9 +1762,17 @@ export default function App() {
                 return res.ok ? { ok: true } : { ok: false, error: res.error };
               }}
               onSyncOfflineQueue={async () => {
-                const res = await flushOfflineQueue();
-                await refreshQueueCount();
-                return res.syncedCount;
+                try {
+                  const res = await syncAllQueues(true);
+                  if (res.error) {
+                    throw new Error(res.error);
+                  }
+                  return res.syncedCount;
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : 'Gagal sinkronisasi antrean.';
+                  toast(`Sync gagal: ${msg}`);
+                  return 0;
+                }
               }}
               onClearDemoCodes={() => {
                 setState((prev) => ({
