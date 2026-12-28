@@ -228,6 +228,8 @@ export async function markQueueSynced(ids: string[]): Promise<void> {
   saveFallbackQueue(updated);
 }
 
+export const markOfflineQueueSynced = markQueueSynced;
+
 export async function clearSyncedQueue(): Promise<void> {
   const db = await openDatabase();
   if (db) {
