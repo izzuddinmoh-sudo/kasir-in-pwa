@@ -382,6 +382,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!hydrated) return;
+
+    const runSync = () => {
+      void flushOfflineQueue().then((res) => {
+        void refreshQueueCount();
+        if (res.syncedCount > 0) {
+          toast(res.message);
+        }
+      });
+    };
+
+    runSync();
+    window.addEventListener('online', runSync);
+    return () => window.removeEventListener('online', runSync);
+  }, [hydrated, refreshQueueCount, toast]);
+
+  useEffect(() => {
     if (mode !== 'owner') {
       setAutoLockSecondsLeft(null);
       return;
@@ -931,7 +948,16 @@ export default function App() {
       role: mode,
       docId: tx.id,
       payload: tx,
-    }).then(() => refreshQueueCount());
+    })
+      .then(() => flushOfflineQueue())
+      .then((res) => {
+        if (res.mode === 'firestore' && res.syncedCount > 0) {
+          toast(`Transaksi ${orderNo} tersinkron ke Firestore.`);
+        } else if (res.mode === 'firestore' && res.pendingCount > 0) {
+          toast(`Tersimpan lokal (antrean: ${res.pendingCount}). Cek console Firestore.`);
+        }
+        return refreshQueueCount();
+      });
 
     setCart([]);
     setDiscount(0);
@@ -1508,7 +1534,7 @@ export default function App() {
               onSyncOfflineQueue={async () => {
                 const res = await flushOfflineQueue();
                 await refreshQueueCount();
-                return res.flushed;
+                return res.syncedCount;
               }}
               onClearDemoCodes={() => {
                 setState((prev) => ({
