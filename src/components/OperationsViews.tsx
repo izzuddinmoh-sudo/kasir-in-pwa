@@ -1083,7 +1083,7 @@ export const OperationsViews: React.FC<OperationsViewsProps> = ({
               className="bg-white rounded-2xl border border-[#E4E6E2] p-5 max-w-md space-y-3 text-[13px]"
             >
               <h3 className="font-bold text-[16px]">Buka Shift Baru</h3>
-                            <div>
+              <div>
                 <label className="block font-semibold mb-1">Nama Kasir / Petugas</label>
                 {mode === 'owner' ? (
                   <>
@@ -1916,29 +1916,37 @@ export const OperationsViews: React.FC<OperationsViewsProps> = ({
                   disabled={syncing}
                   onClick={async () => {
                     setSyncing(true);
-                    const count = await onSyncOfflineQueue();
-                    setSyncing(false);
-                    flash(
-                      count > 0
-                        ? `${count} mutasi offline disinkronkan.`
-                        : 'Semua data sudah tersinkron.'
-                    );
+                    try {
+                      const count = await onSyncOfflineQueue();
+                      flash(
+                        count > 0
+                          ? `${count} mutasi offline disinkronkan.`
+                          : 'Semua data sudah tersinkron.'
+                      );
+                    } catch (err) {
+                      flash(
+                        err instanceof Error
+                          ? err.message
+                          : 'Gagal sinkronisasi antrean offline.'
+                      );
+                    } finally {
+                      setSyncing(false);
+                    }
                   }}
-                  className="w-full min-h-[40px] rounded-xl border border-accent text-accent font-semibold flex items-center justify-center gap-2"
+                  className="w-full min-h-[40px] rounded-xl border border-accent text-accent font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                 >
                   {syncing ? (
                     <RefreshCw className="w-4 h-4 animate-spin" />
                   ) : (
                     <CheckCircle2 className="w-4 h-4" />
                   )}
-                  <span>Sinkronkan Antrean Offline</span>
+                  <span>{syncing ? 'Menyinkronkan...' : 'Sinkronkan Antrean Offline'}</span>
                 </button>
                 <PWAInstallButton />
               </div>
             </div>
           </div>
 
-          
           {/* Data & Backup — Bersihkan Data Transaksi Dummy / Reset Operasional (Owner Only) */}
           <div className="bg-white rounded-2xl border border-[#E4E6E2] p-5 space-y-4 text-[13px]">
             <div className="flex flex-wrap items-start justify-between gap-3">
