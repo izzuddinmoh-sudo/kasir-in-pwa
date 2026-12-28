@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { KeyRound, Lock, LockOpen, ShieldCheck, UserCheck } from 'lucide-react';
 import type { StaffMember } from '../lib/types';
 import {
-  getDemoCodeHint,
   getStaffGateLockSeconds,
   verifyStaffCodeForMember,
 } from '../lib/security';
@@ -22,7 +21,6 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
   outletName,
   logoDataUrl,
   staff,
-  demoModeEnabled,
   initialStaffId,
   onStaffAuthenticated,
   onFailedAttempt,
@@ -39,6 +37,16 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [lockSeconds, setLockSeconds] = useState(() => getStaffGateLockSeconds());
   const [submitting, setSubmitting] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const effectiveLogoSrc = useMemo(() => {
+    if (logoDataUrl && logoDataUrl.trim()) return logoDataUrl;
+    return './pwa-512x512.png';
+  }, [logoDataUrl]);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [effectiveLogoSrc]);
 
   useEffect(() => {
     if (!activeStaff.some((s) => s.id === selectedId)) {
@@ -64,13 +72,6 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
   const selectedHasCode = Boolean(
     selectedMember?.accessCodeSalt && selectedMember?.accessCodeHash
   );
-  const demoHint =
-    demoModeEnabled && selectedMember?.isDemoCode
-      ? getDemoCodeHint(selectedMember.id)
-      : null;
-
-  const hasAnyDemoCode =
-    demoModeEnabled && activeStaff.some((s) => s.isDemoCode && s.accessCodeHash);
 
   const handleSelectStaff = (id: string) => {
     setSelectedId(id);
@@ -105,20 +106,24 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#141715]/28 backdrop-blur-[2px] overflow-y-auto"
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#141715]/35 overflow-y-auto touch-manipulation"
       role="dialog"
       aria-modal="true"
       aria-label="Masuk Aplikasi"
     >
-      <div className="w-full max-w-[400px] bg-white/98 rounded-2xl border border-[#E4E6E2] p-5 shadow-2xl my-auto">
+      <div
+        className="w-full max-w-[400px] bg-white rounded-2xl border border-[#E4E6E2] p-5 shadow-2xl my-auto relative z-10"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            {logoDataUrl ? (
+            {!imgFailed ? (
               <img
-                src={logoDataUrl}
+                src={effectiveLogoSrc}
                 alt={outletName}
-                className="w-11 h-11 rounded-xl object-cover border border-[#E4E6E2] bg-white shrink-0"
+                onError={() => setImgFailed(true)}
+                className="w-11 h-11 rounded-xl object-cover border border-[#E4E6E2] bg-[#0B1316] shrink-0"
               />
             ) : (
               <div className="w-11 h-11 rounded-xl bg-accent text-white flex items-center justify-center font-bold text-base shrink-0">
@@ -127,7 +132,7 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
                   .slice(0, 2)
                   .map((w) => w[0])
                   .join('')
-                  .toUpperCase() || 'TL'}
+                  .toUpperCase() || 'KI'}
               </div>
             )}
             <div className="min-w-0">
@@ -135,7 +140,6 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
                 <h1 className="text-[17px] font-bold text-[#141715] leading-tight truncate">
                   {outletName}
                 </h1>
-                
               </div>
               <p className="text-[12px] text-[#565E59] flex items-center gap-1 mt-0.5">
                 <Lock className="w-3 h-3 text-[#565E59]" />
@@ -163,7 +167,7 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
                       key={member.id}
                       type="button"
                       onClick={() => handleSelectStaff(member.id)}
-                      className={`px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                      className={`px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer touch-manipulation ${
                         selected
                           ? 'border-accent bg-[#EBF3EE] text-[#141715]'
                           : 'border-[#E4E6E2] bg-[#F6F7F5] text-[#3F4641] hover:bg-[#EEF0EC]'
@@ -210,7 +214,6 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
               >
                 Kode Khusus {selectedMember ? `(${selectedMember.name})` : ''}
               </label>
-              
             </div>
             <div className="relative">
               <KeyRound className="w-4 h-4 text-[#565E59] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -218,7 +221,6 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
                 id="staff-access-code"
                 type="password"
                 autoComplete="off"
-                autoFocus
                 disabled={lockSeconds > 0 || submitting || !selectedMember}
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
@@ -258,7 +260,7 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
               !selectedHasCode ||
               !code.trim()
             }
-            className="w-full min-h-[44px] rounded-xl bg-accent text-white text-[14px] font-bold disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-opacity"
+            className="w-full min-h-[44px] rounded-xl bg-accent text-white text-[14px] font-bold disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-opacity touch-manipulation"
           >
             {submitting ? 'Memeriksa...' : 'Masuk Aplikasi'}
           </button>
@@ -268,8 +270,12 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({
         <div className="mt-4 pt-3.5 border-t border-[#E4E6E2] flex flex-col items-center gap-2">
           <button
             type="button"
-            onClick={onRequestOwnerMode}
-            className="w-full min-h-[40px] px-3 rounded-xl border border-[#E4E6E2] bg-[#F6F7F5] text-[#141715] text-[12px] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#EEF0EC] cursor-pointer"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onRequestOwnerMode();
+            }}
+            className="w-full min-h-[44px] px-3 rounded-xl border border-[#E4E6E2] bg-[#F6F7F5] text-[#141715] text-[12px] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#EEF0EC] active:bg-[#E4E6E2] cursor-pointer touch-manipulation"
           >
             <LockOpen className="w-3.5 h-3.5 text-accent" />
             <span>Masuk Mode Owner (PIN)</span>
