@@ -176,6 +176,14 @@ export function CashierView({
 
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const safeOpenPrint = (tx: Transaction, station: PrintStation) => {
+    if (typeof onOpenPrintModal !== 'function') {
+      toast('Fungsi cetak struk belum tersedia.');
+      return;
+    }
+    onOpenPrintModal(tx, station);
+  };
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     return state.items.filter((item) => {
@@ -919,7 +927,7 @@ export function CashierView({
                             <div className="mt-3 flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => onOpenPrintModal(tx, 'customer')}
+                                onClick={() => safeOpenPrint(tx, 'customer')}
                                 className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
                               >
                                 <Printer className="h-3.5 w-3.5" />
@@ -928,7 +936,7 @@ export function CashierView({
                               {hasKitchen && (
                                 <button
                                   type="button"
-                                  onClick={() => onOpenPrintModal(tx, 'kitchen')}
+                                  onClick={() => safeOpenPrint(tx, 'kitchen')}
                                   className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
                                 >
                                   <Printer className="h-3.5 w-3.5" />
@@ -938,7 +946,7 @@ export function CashierView({
                               {hasBar && (
                                 <button
                                   type="button"
-                                  onClick={() => onOpenPrintModal(tx, 'bar')}
+                                  onClick={() => safeOpenPrint(tx, 'bar')}
                                   className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
                                 >
                                   <Printer className="h-3.5 w-3.5" />
@@ -1452,4 +1460,3 @@ export function CashierView({
     </div>
   );
 }
-
