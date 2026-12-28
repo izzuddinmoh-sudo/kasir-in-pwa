@@ -163,13 +163,11 @@ export function CashierView({
   const [histFrom, setHistFrom] = useState(daysAgoIsoDate(30));
   const [histTo, setHistTo] = useState(todayIsoDate());
 
-  // Cash movement form — numeric inputs start EMPTY (no "0" default)
   const [cmType, setCmType] = useState<'in' | 'out'>('in');
   const [cmAmount, setCmAmount] = useState('');
   const [cmCategory, setCmCategory] = useState('Modal Tambahan');
   const [cmNote, setCmNote] = useState('');
 
-  // Shift forms — numeric inputs start EMPTY (no "0" default)
   const [openCashStr, setOpenCashStr] = useState('');
   const [openCashierName, setOpenCashierName] = useState(state.settings.cashierName);
   const [actualCashStr, setActualCashStr] = useState('');
@@ -206,7 +204,6 @@ export function CashierView({
   );
   const grandTotal = Math.max(0, subtotal - discount);
 
-  // Shift cash reconciliation (STRICT: no HPP/margin computed or shown here)
   const shiftStats = useMemo(() => {
     if (!activeShift) {
       return { cashSales: 0, nonCashSales: 0, cashIn: 0, cashOut: 0, cashRefunds: 0, expectedCash: 0 };
@@ -295,7 +292,6 @@ export function CashierView({
         </div>
       </div>
 
-      {/* Table / Queue input + Channel switcher (mobile sheet only; desktop uses main selector) */}
       <div className="space-y-2 border-b border-[#E4E6E2] px-4 py-2.5">
         {isMobileSheet && (
           <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#F2F4F1] p-0.5">
@@ -324,7 +320,6 @@ export function CashierView({
         />
       </div>
 
-      {/* Cart items */}
       <div className="flex-1 overflow-y-auto px-4">
         {cart.length === 0 ? (
           <div className="py-12 text-center">
@@ -428,7 +423,6 @@ export function CashierView({
         )}
       </div>
 
-      {/* Cart footer */}
       <div className="border-t border-[#E4E6E2] bg-white px-4 py-3 pb-safe">
         <div className="flex items-center justify-between text-xs text-[#565E59]">
           <span>Subtotal ({channelLabel(channel)})</span>
@@ -481,7 +475,6 @@ export function CashierView({
 
   return (
     <div className="mx-auto w-full max-w-[1440px]">
-      {/* Sub-navigation strip inside POS workspace (Hold Bill & Riwayat) */}
       <div className="flex items-center justify-between border-b border-[#E4E6E2] bg-white px-4 py-2 lg:px-6">
         <div className="flex items-center gap-1 rounded-lg bg-[#F2F4F1] p-1">
           {(
@@ -532,7 +525,6 @@ export function CashierView({
         </div>
       </div>
 
-      {/* TAB 1: POS FAST LIST */}
       {activeTab === 'pos' && (
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-0 xl:grid-cols-[minmax(0,1fr)_400px]">
           <div className="min-w-0 pb-36 lg:border-r lg:border-[#E4E6E2] lg:pb-8">
@@ -550,7 +542,6 @@ export function CashierView({
                 </div>
               )}
 
-              {/* Sales Channel selector (Offline / GrabFood / GoFood / ShopeeFood) */}
               <div className="mb-2.5 grid grid-cols-4 gap-1 rounded-xl bg-[#F2F4F1] p-1">
                 {SALES_CHANNELS.map((ch) => {
                   const active = channel === ch.id;
@@ -571,7 +562,6 @@ export function CashierView({
                 })}
               </div>
 
-              {/* Search + Barcode */}
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#7A827D]" />
@@ -596,7 +586,6 @@ export function CashierView({
                 </button>
               </div>
 
-              {/* Categories */}
               <div className="no-scrollbar mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {categoryOptions.map((cat) => {
                   const active = selectedCategory === cat;
@@ -618,7 +607,6 @@ export function CashierView({
               </div>
             </div>
 
-            {/* Fast List (Kasir Pintar style — zero bloat, NO HPP or margin) */}
             <div className="bg-white lg:mx-6 lg:mt-4 lg:overflow-hidden lg:rounded-xl lg:border lg:border-[#E4E6E2]">
               {filteredItems.length === 0 ? (
                 <div className="px-4 py-12 text-center">
@@ -735,12 +723,10 @@ export function CashierView({
             </div>
           </div>
 
-          {/* Right: Desktop persistent cart */}
           <aside className="hidden bg-white lg:sticky lg:top-[53px] lg:flex lg:h-[calc(100vh-105px)] lg:flex-col">
             {renderCartBody(false)}
           </aside>
 
-          {/* Mobile floating cart CTA */}
           {cart.length > 0 && (
             <div className="fixed right-3 bottom-4 left-3 z-30 lg:hidden">
               <button
@@ -760,7 +746,6 @@ export function CashierView({
         </div>
       )}
 
-      {/* TAB 2: HELD BILLS & TRANSACTION HISTORY */}
       {activeTab === 'bills' && (
         <div className="mx-auto max-w-4xl px-4 pt-4 pb-24 lg:px-6 lg:pb-10">
           <div className="flex items-center gap-1 rounded-xl bg-[#E9ECE7] p-1">
@@ -884,95 +869,100 @@ export function CashierView({
                     );
                   }
                   return (
-                <ul className="divide-y divide-[#EBEEE9]">
-                  {filteredTxs.map((tx) => {
-                    const hasKitchen = tx.items.some(
-                      (i) =>
-                        i.station === 'kitchen' ||
-                        (i.stock_type === 'bundle' && (i.bundle_deductions?.length || 0) > 0)
-                    );
-                    const hasBar = tx.items.some(
-                      (i) =>
-                        i.station === 'bar' ||
-                        (i.stock_type === 'bundle' && (i.bundle_deductions?.length || 0) > 0)
-                    );
-                    return (
-                      <li key={tx.id} className="p-4">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#141715] tabular-nums">
-                              {tx.orderNo} · {tx.tableOrQueue}
-                            </p>
-                            <p className="mt-0.5 text-xs text-[#565E59] tabular-nums">
-                              {channelLabel(tx.channel)} · {formatDateTime(tx.createdAt)} ·{' '}
-                              {tx.paymentMethod.toUpperCase()} ·{' '}
-                              {tx.status === 'voided' ? 'Void / Refund' : 'Selesai'}
-                              {tx.staffName ? ` · Petugas: ${tx.staffName}` : ''}
-                            </p>
-                            {tx.voidReason && (
-                              <p className="mt-1 text-xs font-medium text-[#991B1B]">
-                                Alasan void: {tx.voidReason}
+                    <ul className="divide-y divide-[#EBEEE9]">
+                      {filteredTxs.map((tx) => {
+                        const hasKitchen = tx.items.some(
+                          (i) =>
+                            i.station === 'kitchen' ||
+                            (i.stock_type === 'bundle' && (i.bundle_deductions?.length || 0) > 0)
+                        );
+                        const hasBar = tx.items.some(
+                          (i) =>
+                            i.station === 'bar' ||
+                            (i.stock_type === 'bundle' && (i.bundle_deductions?.length || 0) > 0)
+                        );
+                        return (
+                          <li key={tx.id} className="p-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-[#141715] tabular-nums">
+                                  {tx.orderNo} · {tx.tableOrQueue}
+                                  {tx.id.startsWith('til_tx_') && (
+                                    <span className="ml-2 inline-block rounded bg-[#EBF3EE] px-1.5 py-0.5 text-[10px] font-semibold text-[#1B4332]">
+                                      Take It Lab
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="mt-0.5 text-xs text-[#565E59] tabular-nums">
+                                  {channelLabel(tx.channel)} · {formatDateTime(tx.createdAt)} ·{' '}
+                                  {tx.paymentMethod.toUpperCase()} ·{' '}
+                                  {tx.status === 'voided' ? 'Void / Refund' : 'Selesai'}
+                                  {tx.staffName ? ` · Petugas: ${tx.staffName}` : ''}
+                                </p>
+                                {tx.voidReason && (
+                                  <p className="mt-1 text-xs font-medium text-[#991B1B]">
+                                    Alasan void: {tx.voidReason}
+                                  </p>
+                                )}
+                              </div>
+                              <p
+                                className={`shrink-0 font-mono text-sm font-bold tabular-nums ${
+                                  tx.status === 'voided'
+                                    ? 'text-[#991B1B] line-through'
+                                    : 'text-[#141715]'
+                                }`}
+                              >
+                                {formatRupiah(tx.total)}
                               </p>
-                            )}
-                          </div>
-                          <p
-                            className={`shrink-0 font-mono text-sm font-bold tabular-nums ${
-                              tx.status === 'voided'
-                                ? 'text-[#991B1B] line-through'
-                                : 'text-[#141715]'
-                            }`}
-                          >
-                            {formatRupiah(tx.total)}
-                          </p>
-                        </div>
+                            </div>
 
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onOpenPrintModal(tx, 'customer')}
-                            className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                            Kasir
-                          </button>
-                          {hasKitchen && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenPrintModal(tx, 'kitchen')}
-                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
-                            >
-                              <Printer className="h-3.5 w-3.5" />
-                              Dapur
-                            </button>
-                          )}
-                          {hasBar && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenPrintModal(tx, 'bar')}
-                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
-                            >
-                              <Printer className="h-3.5 w-3.5" />
-                              Bar
-                            </button>
-                          )}
-                          {tx.status === 'completed' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setVoidTarget(tx);
-                                setVoidReason('');
-                              }}
-                              className="ml-auto inline-flex h-9 items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 text-[11px] font-semibold text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              Void
-                            </button>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onOpenPrintModal(tx, 'customer')}
+                                className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
+                              >
+                                <Printer className="h-3.5 w-3.5" />
+                                Kasir
+                              </button>
+                              {hasKitchen && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenPrintModal(tx, 'kitchen')}
+                                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  Dapur
+                                </button>
+                              )}
+                              {hasBar && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenPrintModal(tx, 'bar')}
+                                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#D8DCD6] bg-white px-2.5 text-[11px] font-medium text-[#141715] hover:bg-[#F2F4F1] cursor-pointer"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  Bar
+                                </button>
+                              )}
+                              {tx.status === 'completed' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVoidTarget(tx);
+                                    setVoidReason('');
+                                  }}
+                                  className="ml-auto inline-flex h-9 items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 text-[11px] font-semibold text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  Void
+                                </button>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   );
                 })()}
               </div>
@@ -981,7 +971,6 @@ export function CashierView({
         </div>
       )}
 
-      {/* TAB 3: CASH DRAWER & SHIFT */}
       {activeTab === 'shift' && (
         <div className="mx-auto grid max-w-4xl grid-cols-1 gap-4 px-4 pt-4 pb-24 lg:grid-cols-2 lg:px-6 lg:pb-10">
           <section className="rounded-xl border border-[#E4E6E2] bg-white p-4">
@@ -1305,7 +1294,6 @@ export function CashierView({
         </div>
       )}
 
-      {/* Mobile Cart Bottom Sheet */}
       {cartSheetOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end bg-black/50 lg:hidden"
@@ -1319,7 +1307,6 @@ export function CashierView({
         </div>
       )}
 
-      {/* Modifier Modal */}
       <ModifierModal
         open={Boolean(modModalItem)}
         item={modModalItem?.item || null}
@@ -1339,7 +1326,6 @@ export function CashierView({
         }}
       />
 
-      {/* Checkout Modal */}
       <CheckoutModal
         open={checkoutOpen}
         channel={channel}
@@ -1367,7 +1353,6 @@ export function CashierView({
         }}
       />
 
-      {/* Hold Bill Modal */}
       {holdModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
@@ -1418,7 +1403,6 @@ export function CashierView({
         </div>
       )}
 
-      {/* Void / Refund reason modal -> always escalates to Owner PIN */}
       {voidTarget && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
@@ -1468,3 +1452,4 @@ export function CashierView({
     </div>
   );
 }
+
