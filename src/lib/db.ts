@@ -4,11 +4,46 @@ const DB_NAME = 'TakeItLabPOS';
 const DB_VERSION = 1;
 const STORE_STATE = 'state';
 const STORE_QUEUE = 'offlineQueue';
-const STATE_KEY = 'outlet_state_v1';
-const FALLBACK_STATE_KEY = 'takeitlab_fallback_state_v1';
+
+const LEGACY_STATE_KEY = 'outlet_state_v1';
+const LEGACY_FALLBACK_STATE_KEY = 'takeitlab_fallback_state_v1';
 const FALLBACK_QUEUE_KEY = 'takeitlab_fallback_queue_v1';
+const LAST_TENANT_KEY = 'kasir_in_last_tenant_id_v1';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+function sanitizeTenantId(tenantId?: string): string {
+  const cleaned = (tenantId || '').trim().toLowerCase();
+  if (!cleaned) return 'default';
+  return cleaned.replace(/[^a-z0-9_-]/g, '_');
+}
+
+function getStateKey(tenantId?: string): string {
+  const key = sanitizeTenantId(tenantId);
+  return key === 'default' ? LEGACY_STATE_KEY : `outlet_state_v1:${key}`;
+}
+
+function getFallbackStateKey(tenantId?: string): string {
+  const key = sanitizeTenantId(tenantId);
+  return key === 'default' ? LEGACY_FALLBACK_STATE_KEY : `kasir_in_state_v1:${key}`;
+}
+
+function readLastTenantId(): string | undefined {
+  try {
+    const raw = localStorage.getItem(LAST_TENANT_KEY);
+    return raw ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeLastTenantId(tenantId: string): void {
+  try {
+    localStorage.setItem(LAST_TENANT_KEY, sanitizeTenantId(tenantId));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function openDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') {
@@ -38,63 +73,104 @@ function openDatabase(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-export async function loadAppState(): Promise<AppState | null> {
-  const db = await openDatabase();
-  if (db) {
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(STORE_STATE, 'readonly');
-        const req = tx.objectStore(STORE_STATE).get(STATE_KEY);
-        req.onsuccess = () => resolve((req.result as AppState | undefined) ?? null);
-        req.onerror = () => resolve(loadFallbackState());
-      } catch {
-        resolve(loadFallbackState());
+function getFromStore<T>(db: IDBDatabase, storeName: string, key: string): Promise<T | null> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).get(key);
+      req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function putToStore<T>(db: IDBDatabase, storeName: string, value: T, key?: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      if (typeof key === 'string') {
+        store.put(value, key);
+      } else {
+        store.put(value);
       }
-    });
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export async function loadAppState(tenantId?: string): Promise<AppState | null> {
+  const targetTenant = tenantId || readLastTenantId();
+  const stateKey = getStateKey(targetTenant);
+  const db = await openDatabase();
+
+  if (db) {
+    const tenantState = await getFromStore<AppState>(db, STORE_STATE, stateKey);
+    if (tenantState) return tenantState;
+
+    // Fallback migrasi hanya jika meminta tenant spesifik dan belum pernah tersimpan
+    if (!targetTenant) {
+      const legacyState = await getFromStore<AppState>(db, STORE_STATE, LEGACY_STATE_KEY);
+      if (legacyState) return legacyState;
+    }
   }
-  return loadFallbackState();
+
+  const fallback = loadFallbackState(targetTenant);
+  if (fallback) return fallback;
+
+  if (!targetTenant) {
+    return loadFallbackState();
+  }
+  return null;
 }
 
 export async function saveAppState(state: AppState): Promise<void> {
+  const tenantId = state.settings?.tenantId;
+  const stateKey = getStateKey(tenantId);
+  if (tenantId) {
+    writeLastTenantId(tenantId);
+  }
+
+  const db = await openDatabase();
+  if (db) {
+    const ok = await putToStore(db, STORE_STATE, state, stateKey);
+    if (ok) return;
+  }
+  saveFallbackState(state, tenantId);
+}
+
+export async function clearTenantAppState(tenantId: string): Promise<void> {
+  const stateKey = getStateKey(tenantId);
   const db = await openDatabase();
   if (db) {
     await new Promise<void>((resolve) => {
       try {
         const tx = db.transaction(STORE_STATE, 'readwrite');
-        tx.objectStore(STORE_STATE).put(state, STATE_KEY);
+        tx.objectStore(STORE_STATE).delete(stateKey);
         tx.oncomplete = () => resolve();
-        tx.onerror = () => {
-          saveFallbackState(state);
-          resolve();
-        };
+        tx.onerror = () => resolve();
       } catch {
-        saveFallbackState(state);
         resolve();
       }
     });
-    return;
   }
-  saveFallbackState(state);
+  try {
+    localStorage.removeItem(getFallbackStateKey(tenantId));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export async function enqueueOfflineOp(entry: OfflineQueueEntry): Promise<void> {
   const db = await openDatabase();
   if (db) {
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_QUEUE, 'readwrite');
-        tx.objectStore(STORE_QUEUE).put(entry);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => {
-          saveFallbackQueue([...loadFallbackQueue(), entry]);
-          resolve();
-        };
-      } catch {
-        saveFallbackQueue([...loadFallbackQueue(), entry]);
-        resolve();
-      }
-    });
-    return;
+    const ok = await putToStore(db, STORE_QUEUE, entry);
+    if (ok) return;
   }
   saveFallbackQueue([...loadFallbackQueue(), entry]);
 }
@@ -195,18 +271,18 @@ export async function clearOfflineQueue(): Promise<void> {
   }
 }
 
-function loadFallbackState(): AppState | null {
+function loadFallbackState(tenantId?: string): AppState | null {
   try {
-    const raw = localStorage.getItem(FALLBACK_STATE_KEY);
+    const raw = localStorage.getItem(getFallbackStateKey(tenantId));
     return raw ? (JSON.parse(raw) as AppState) : null;
   } catch {
     return null;
   }
 }
 
-function saveFallbackState(state: AppState): void {
+function saveFallbackState(state: AppState, tenantId?: string): void {
   try {
-    localStorage.setItem(FALLBACK_STATE_KEY, JSON.stringify(state));
+    localStorage.setItem(getFallbackStateKey(tenantId), JSON.stringify(state));
   } catch {
     // ignore quota errors
   }
