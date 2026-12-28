@@ -189,4 +189,226 @@ jobs:
 
           public class MainActivity extends Activity {
             private static final String TARGET_URL = "__TARGET_URL__";
-            private static final int FILE_CHOOS
+            private static final int FILE_CHOOSER_REQUEST = 1001;
+
+            private WebView webView;
+            private ProgressBar progressBar;
+            private ValueCallback<Uri[]> filePathCallback;
+            private boolean hadError = false;
+
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+
+              FrameLayout root = new FrameLayout(this);
+              root.setBackgroundColor(Color.parseColor("#0f172a"));
+
+              webView = new WebView(this);
+              webView.setBackgroundColor(Color.parseColor("#0f172a"));
+              root.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+              ));
+
+              progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+              progressBar.setMax(100);
+              FrameLayout.LayoutParams pbParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                12,
+                Gravity.TOP
+              );
+              root.addView(progressBar, pbParams);
+
+              setContentView(root);
+
+              CookieManager cm = CookieManager.getInstance();
+              cm.setAcceptCookie(true);
+              cm.setAcceptThirdPartyCookies(webView, true);
+
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setAllowFileAccess(true);
+              s.setAllowContentAccess(true);
+              s.setLoadWithOverviewMode(true);
+              s.setUseWideViewPort(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+              s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+
+              webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                  Uri uri = request != null ? request.getUrl() : null;
+                  if (uri == null) return false;
+
+                  String scheme = uri.getScheme();
+                  if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                    return false;
+                  }
+
+                  try {
+                    Intent intent;
+                    if ("intent".equalsIgnoreCase(scheme)) {
+                      intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+                    } else {
+                      intent = new Intent(Intent.ACTION_VIEW, uri);
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                  } catch (Exception ignored) {
+                  }
+                  return true;
+                }
+
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                  super.onPageFinished(view, url);
+                  if (!hadError) {
+                    progressBar.setVisibility(View.GONE);
+                  }
+                }
+
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                  if (request == null || !request.isForMainFrame()) return;
+                  if (error != null && error.getErrorCode() == WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
+                    return;
+                  }
+                  hadError = true;
+                  progressBar.setVisibility(View.GONE);
+                  String desc = error != null && error.getDescription() != null
+                    ? error.getDescription().toString()
+                    : "Koneksi terputus";
+                  String errHtml = "<html><body style='background:#0f172a;color:#f8fafc;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;padding:24px;text-align:center;'>"
+                    + "<h3>Gagal memuat aplikasi</h3>"
+                    + "<p style='color:#94a3b8;font-size:14px;'>" + desc + "</p>"
+                    + "<button onclick=\"location.href='" + TARGET_URL + "'\" style='margin-top:16px;padding:12px 24px;border:0;border-radius:8px;background:#38bdf8;color:#0f172a;font-weight:bold;'>Coba Lagi</button>"
+                    + "</body></html>";
+                  view.loadDataWithBaseURL(TARGET_URL, errHtml, "text/html", "UTF-8", null);
+                }
+              });
+
+              webView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public void onProgressChanged(WebView view, int newProgress) {
+                  progressBar.setVisibility(newProgress < 100 ? View.VISIBLE : View.GONE);
+                  progressBar.setProgress(newProgress);
+                }
+
+                @Override
+                public boolean onShowFileChooser(
+                  WebView webView,
+                  ValueCallback<Uri[]> filePathCallback,
+                  FileChooserParams fileChooserParams
+                ) {
+                  if (MainActivity.this.filePathCallback != null) {
+                    MainActivity.this.filePathCallback.onReceiveValue(null);
+                  }
+                  MainActivity.this.filePathCallback = filePathCallback;
+
+                  Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType("image/*");
+
+                  if (fileChooserParams != null && fileChooserParams.getAcceptTypes() != null && fileChooserParams.getAcceptTypes().length > 0) {
+                    String firstAccept = fileChooserParams.getAcceptTypes()[0];
+                    if (firstAccept != null && !firstAccept.isEmpty() && !firstAccept.equals("*/*")) {
+                      intent.setType(firstAccept);
+                    }
+                  }
+
+                  Intent chooser = Intent.createChooser(intent, "Pilih Logo");
+                  try {
+                    startActivityForResult(chooser, FILE_CHOOSER_REQUEST);
+                  } catch (Exception e) {
+                    MainActivity.this.filePathCallback = null;
+                    return false;
+                  }
+                  return true;
+                }
+              });
+
+              hadError = false;
+              webView.loadUrl(TARGET_URL);
+            }
+
+            @Override
+            protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+              super.onActivityResult(requestCode, resultCode, data);
+              if (requestCode != FILE_CHOOSER_REQUEST) return;
+
+              if (filePathCallback == null) return;
+              Uri[] results = null;
+              if (resultCode == Activity.RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                  int count = data.getClipData().getItemCount();
+                  results = new Uri[count];
+                  for (int i = 0; i < count; i++) {
+                    results[i] = data.getClipData().getItemAt(i).getUri();
+                  }
+                } else if (data.getData() != null) {
+                  results = new Uri[] { data.getData() };
+                }
+              }
+              filePathCallback.onReceiveValue(results);
+              filePathCallback = null;
+            }
+
+            @Override
+            public void onBackPressed() {
+              if (webView != null && webView.canGoBack()) {
+                webView.goBack();
+              } else {
+                super.onBackPressed();
+              }
+            }
+          }
+          EOF
+
+          sed -i "s|__PKG_ID__|$PKG_ID|g; s|__TARGET_URL__|$URL|g" "app/src/main/java/$PKG_PATH/MainActivity.java"
+
+          cat <<EOF > app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+            <application
+              android:label="@string/app_name"
+              android:icon="@mipmap/ic_launcher"
+              android:roundIcon="@mipmap/ic_launcher_round"
+              android:usesCleartextTraffic="true"
+              android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          keytool -genkeypair -v \
+            -keystore ./android.keystore \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+            -dname "CN=DinAbi, OU=Dev, O=KasirIn, L=Pamekasan, S=EastJava, C=ID"
+
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp/gradle-bin
+          /tmp/gradle-bin/gradle-8.7/bin/gradle assembleRelease --no-daemon
+
+          mkdir -p ../apk-out
+          find app/build/outputs/apk -name "*.apk" -exec cp -v {} ../apk-out/ \;
+          ls -la ../apk-out/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasir-in-pwa-apk
+          path: apk-out/*.apk
+          if-no-files-found: error
