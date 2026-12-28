@@ -69,15 +69,8 @@ jobs:
             mkdir -p "til-android/app/src/main/res/mipmap-$d"
           done
 
-          # Kunci langsung ke satu master logo dari public/
           if command -v convert >/dev/null 2>&1; then
             convert public/pwa-512x512.png -resize 512x512 til-android/app/src/main/res/drawable/til_logo.png
-          elif python3 -c "import PIL" 2>/dev/null; then
-            python3 - <<'PY'
-          from PIL import Image
-          im = Image.open("public/pwa-512x512.png").convert("RGBA").resize((512, 512))
-          im.save("til-android/app/src/main/res/drawable/til_logo.png")
-          PY
           else
             cp public/pwa-512x512.png til-android/app/src/main/res/drawable/til_logo.png
           fi
@@ -137,8 +130,8 @@ jobs:
               applicationId "id.takeitlab.kasir"
               minSdk 23
               targetSdk 34
-              versionCode 3
-              versionName "1.0.2-til"
+              versionCode 4
+              versionName "1.1.0-til-bt"
             }
             buildTypes {
               release {
@@ -190,10 +183,16 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET" />
-            <uses-permission android:name="android.permission.BLUETOOTH" />
-            <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+            <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+            <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
             <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
             <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+
+            <queries>
+              <package android:name="ru.a402d.rawbtprinter" />
+            </queries>
+
             <application
               android:label="@string/app_name"
               android:icon="@mipmap/ic_launcher"
@@ -217,21 +216,45 @@ jobs:
           cat <<'EOF' > til-android/app/src/main/java/id/takeitlab/kasir/MainActivity.java
           package id.takeitlab.kasir;
 
+          import android.Manifest;
+          import android.bluetooth.BluetoothAdapter;
+          import android.bluetooth.BluetoothDevice;
+          import android.bluetooth.BluetoothSocket;
           import android.content.Intent;
+          import android.content.pm.PackageManager;
           import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
           import androidx.appcompat.app.AppCompatActivity;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import java.io.OutputStream;
+          import java.nio.charset.StandardCharsets;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Set;
+          import java.util.UUID;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
 
           public class MainActivity extends AppCompatActivity {
+            private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
             private WebView webView;
+            private final ExecutorService printExecutor = Executors.newSingleThreadExecutor();
 
             @Override
             protected void onCreate(Bundle savedInstanceState) {
               super.onCreate(savedInstanceState);
+              requestBtPermissions();
+
               webView = new WebView(this);
               setContentView(webView);
 
@@ -241,6 +264,8 @@ jobs:
               s.setDatabaseEnabled(true);
               s.setMediaPlaybackRequiresUserGesture(false);
               s.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+              webView.addJavascriptInterface(new PrinterBridge(), "AndroidPrinterBridge");
 
               webView.setWebViewClient(new WebViewClient() {
                 @Override
@@ -257,6 +282,96 @@ jobs:
 
               webView.setWebChromeClient(new WebChromeClient());
               webView.loadUrl("https://izzuddinmoh-sudo.github.io/kasir-in-pwa/");
+            }
+
+            private void requestBtPermissions() {
+              List<String> needed = new ArrayList<>();
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                  needed.add(Manifest.permission.BLUETOOTH_CONNECT);
+                }
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                  needed.add(Manifest.permission.BLUETOOTH_SCAN);
+                }
+              } else {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                  needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                }
+              }
+              if (!needed.isEmpty()) {
+                ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), 101);
+              }
+            }
+
+            private boolean hasConnectPermission() {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                return ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+              }
+              return true;
+            }
+
+            public class PrinterBridge {
+              @JavascriptInterface
+              public String listPairedPrinters() {
+                JSONArray arr = new JSONArray();
+                try {
+                  BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                  if (adapter == null || !hasConnectPermission()) return arr.toString();
+                  Set<BluetoothDevice> devices = adapter.getBondedDevices();
+                  if (devices != null) {
+                    for (BluetoothDevice d : devices) {
+                      JSONObject obj = new JSONObject();
+                      obj.put("name", d.getName() != null ? d.getName() : "Printer");
+                      obj.put("mac", d.getAddress());
+                      arr.put(obj);
+                    }
+                  }
+                } catch (Exception ignored) {}
+                return arr.toString();
+              }
+
+              @JavascriptInterface
+              public void printText(final String mac, final String text) {
+                byte[] data = (text + "\n\n\n").getBytes(StandardCharsets.UTF_8);
+                sendBytes(mac, data);
+              }
+
+              @JavascriptInterface
+              public void printBase64(final String mac, final String base64EscPos) {
+                try {
+                  byte[] data = Base64.decode(base64EscPos, Base64.DEFAULT);
+                  sendBytes(mac, data);
+                } catch (Exception ignored) {}
+              }
+
+              private void sendBytes(final String mac, final byte[] data) {
+                printExecutor.execute(() -> {
+                  BluetoothSocket socket = null;
+                  try {
+                    BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                    if (adapter == null || !hasConnectPermission() || mac == null || mac.trim().isEmpty()) return;
+                    if (adapter.isDiscovering()) adapter.cancelDiscovery();
+                    BluetoothDevice device = adapter.getRemoteDevice(mac.trim());
+                    socket = device.createRfcommSocketToServiceRecord(SPP_UUID);
+                    socket.connect();
+                    OutputStream os = socket.getOutputStream();
+                    os.write(data);
+                    os.flush();
+                    Thread.sleep(350);
+                  } catch (Exception ignored) {
+                  } finally {
+                    if (socket != null) {
+                      try { socket.close(); } catch (Exception ignored) {}
+                    }
+                  }
+                });
+              }
+            }
+
+            @Override
+            protected void onDestroy() {
+              printExecutor.shutdownNow();
+              super.onDestroy();
             }
 
             @Override
