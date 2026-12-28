@@ -6,21 +6,21 @@ on:
       app_name:
         description: 'Nama aplikasi di layar HP'
         required: true
-        default: 'Kasir-In'
+        default: 'Take It Lab'
       package_id:
         description: 'Package ID Android'
         required: true
-        default: 'io.github.izzuddinmoh_sudo.kasir_in_pwa'
+        default: 'io.github.izzuddinmoh_sudo.takeitlab'
       brand_query:
         description: 'Parameter brand di URL (?brand=...)'
         required: true
-        default: 'kasir-in'
+        default: 'takeitlab'
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-apk-${{ github.ref }}
+  group: build-apk-til-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -49,7 +49,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             /home/runner/android-sdk
-          key: webview-gradle-v6-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+          key: webview-gradle-til-v1-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk-til.yml') }}
 
       - name: Install Android SDK (35)
         run: |
@@ -68,9 +68,9 @@ jobs:
       - name: Build signed release APK
         run: |
           set -euo pipefail
-          APP_NAME="${{ github.event.inputs.app_name || 'Kasir-In' }}"
-          PKG_ID="${{ github.event.inputs.package_id || 'io.github.izzuddinmoh_sudo.kasir_in_pwa' }}"
-          BRAND_QUERY="${{ github.event.inputs.brand_query || 'kasir-in' }}"
+          APP_NAME="${{ github.event.inputs.app_name || 'Take It Lab' }}"
+          PKG_ID="${{ github.event.inputs.package_id || 'io.github.izzuddinmoh_sudo.takeitlab' }}"
+          BRAND_QUERY="${{ github.event.inputs.brand_query || 'takeitlab' }}"
           URL="https://izzuddinmoh-sudo.github.io/kasir-in-pwa/?brand=${BRAND_QUERY}"
           PKG_PATH="$(echo "$PKG_ID" | tr '.' '/')"
 
@@ -199,4 +199,4 @@ jobs:
               root.setBackgroundColor(Color.parseColor("#0f172a"));
 
               webView = new WebView(this);
-              webView.
+              webView.setBackgroundColor(Color.parseColor("#0
