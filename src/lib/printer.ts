@@ -9,6 +9,48 @@ import type {
 } from './types';
 import { channelLabel, formatDateTime, formatRupiahPlain } from './format';
 
+export interface PairedBluetoothPrinter {
+  name: string;
+  mac: string;
+}
+
+export interface NativePrinterBridge {
+  listPairedPrinters?: () => string;
+  printText?: (mac: string, text: string) => void;
+  printBase64?: (mac: string, base64EscPos: string) => void;
+}
+
+export type StationMacMap = Partial<Record<PrintStation, string>>;
+
+function getNativeBridge(): NativePrinterBridge | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { AndroidPrinterBridge?: NativePrinterBridge };
+  return w.AndroidPrinterBridge ?? null;
+}
+
+export function isNativePrinterBridgeAvailable(): boolean {
+  const bridge = getNativeBridge();
+  return Boolean(bridge && (bridge.printBase64 || bridge.printText));
+}
+
+export function getPairedBluetoothPrinters(): PairedBluetoothPrinter[] {
+  const bridge = getNativeBridge();
+  if (!bridge?.listPairedPrinters) return [];
+  try {
+    const raw = bridge.listPairedPrinters();
+    const parsed = JSON.parse(raw || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is PairedBluetoothPrinter => Boolean(item && item.mac))
+      .map((item) => ({
+        name: String(item.name || 'Printer Bluetooth'),
+        mac: String(item.mac).trim().toUpperCase(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
 function colsForWidth(width: PaperWidth): number {
   return width === '57x40mm' ? 28 : 32;
 }
@@ -77,6 +119,63 @@ function encodeEscPosToRawBT(text: string, doubleHeader = false): string {
     binary += String.fromCharCode(bytes[i]);
   }
   return `rawbt:base64,${btoa(binary)}`;
+}
+
+export function printTicketToNativeBridge(ticket: ThermalTicket, mac?: string): boolean {
+  const bridge = getNativeBridge();
+  const cleanMac = (mac || '').trim().toUpperCase();
+  if (!bridge || !cleanMac) return false;
+
+  if (ticket.rawbtUrl && ticket.rawbtUrl.startsWith('rawbt:base64,') && bridge.printBase64) {
+    const base64Payload = ticket.rawbtUrl.slice('rawbt:base64,'.length);
+    bridge.printBase64(cleanMac, base64Payload);
+    return true;
+  }
+
+  if (ticket.text && bridge.printText) {
+    bridge.printText(cleanMac, ticket.text);
+    return true;
+  }
+
+  return false;
+}
+
+export async function printTicketsSequentially(
+  tickets: ThermalTicket[],
+  macByStation: StationMacMap = {},
+  options?: {
+    delayMs?: number;
+    fallbackToRawbt?: (ticket: ThermalTicket) => void;
+  }
+): Promise<Array<{ station: PrintStation; mode: 'native-bt' | 'rawbt' | 'skipped' }>> {
+  const delayMs = options?.delayMs ?? 450;
+  const activeTickets = tickets.filter((t) => t.enabled && !t.skipped);
+  const results: Array<{ station: PrintStation; mode: 'native-bt' | 'rawbt' | 'skipped' }> = [];
+
+  for (let i = 0; i < activeTickets.length; i += 1) {
+    const ticket = activeTickets[i];
+    const mac = macByStation[ticket.station];
+    const sentNative = printTicketToNativeBridge(ticket, mac);
+
+    if (sentNative) {
+      results.push({ station: ticket.station, mode: 'native-bt' });
+    } else if (ticket.rawbtUrl) {
+      if (options?.fallbackToRawbt) {
+        options.fallbackToRawbt(ticket);
+      } else if (typeof window !== 'undefined') {
+        window.location.href = ticket.rawbtUrl;
+      }
+      results.push({ station: ticket.station, mode: 'rawbt' });
+    } else {
+      results.push({ station: ticket.station, mode: 'skipped' });
+    }
+
+    if (i < activeTickets.length - 1 && delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+
+  return results;
 }
 
 function formatModifierSummary(item: TransactionItem): string {
