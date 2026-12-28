@@ -86,18 +86,55 @@ const ROUTE_TITLES: Record<SidebarRoute, string> = {
 
 type BrandOverride = 'kasir-in' | 'takeitlab' | 'irama-kopi' | null;
 
+const BRAND_TENANTS = {
+  'kasir-in': {
+    tenantId: 'kasir-in-main',
+    outletName: 'Kasir-In',
+    receiptFooter: 'Terima kasih telah berkunjung.',
+  },
+  takeitlab: {
+    tenantId: 'take-it-lab-main',
+    outletName: 'Take It Lab',
+    receiptFooter: 'Terima kasih telah berkunjung ke Take It Lab.',
+  },
+  'irama-kopi': {
+    tenantId: 'irama-kopi-7f9a2c',
+    outletName: 'Irama Kopi',
+    receiptFooter: 'Terima kasih telah berkunjung ke Irama Kopi.',
+  },
+} as const;
+
 function getUrlBrandOverride(): BrandOverride {
   if (typeof window === 'undefined') return null;
   try {
     const url = new URL(window.location.href);
-    const brand = (url.searchParams.get('brand') || '').toLowerCase();
+    const brand = (url.searchParams.get('brand') || '').trim().toLowerCase();
     if (brand === 'kasir-in') return 'kasir-in';
-    if (brand === 'takeitlab' || brand === 'take-it-lab') return 'takeitlab';
-    if (brand === 'irama-kopi' || brand === 'irama') return 'irama-kopi';
+    if (brand === 'takeitlab' || brand === 'take-it-lab' || brand === 'til') return 'takeitlab';
+    if (brand === 'irama-kopi' || brand === 'irama' || brand === 'iramakopi') return 'irama-kopi';
     return null;
   } catch {
     return null;
   }
+}
+
+function applyBrandToState(base: AppState, urlBrand: BrandOverride): AppState {
+  if (!urlBrand) return base;
+  const spec = BRAND_TENANTS[urlBrand];
+  return {
+    ...base,
+    settings: {
+      ...base.settings,
+      tenantId: spec.tenantId,
+      outletName: spec.outletName,
+      receiptFooter:
+        urlBrand === 'irama-kopi' ||
+        base.settings.receiptFooter === BRAND_TENANTS.takeitlab.receiptFooter ||
+        !base.settings.receiptFooter
+          ? spec.receiptFooter
+          : base.settings.receiptFooter,
+    },
+  };
 }
 
 function makeCartKey(itemId: string, modifiers: ItemModifiers): string {
@@ -135,7 +172,9 @@ function formatCountdown(seconds: number): string {
 export default function App() {
   const urlBrand = useMemo(() => getUrlBrandOverride(), []);
 
-  const [state, setState] = useState<AppState>(() => createInitialState());
+  const [state, setState] = useState<AppState>(() =>
+    applyBrandToState(createInitialState(), urlBrand)
+  );
   const [hydrated, setHydrated] = useState(false);
 
   const [mode, setMode] = useState<UserMode>('cashier');
@@ -175,6 +214,11 @@ export default function App() {
   const stateRef = useRef<AppState>(state);
   stateRef.current = state;
 
+  const effectiveTenantId = useMemo(() => {
+    if (urlBrand) return BRAND_TENANTS[urlBrand].tenantId;
+    return state.settings.tenantId || BRAND_TENANTS['kasir-in'].tenantId;
+  }, [urlBrand, state.settings.tenantId]);
+
   const toast = useCallback((msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => {
@@ -192,19 +236,22 @@ export default function App() {
     []
   );
 
+  // Isolasi ketat: Bridge Take It Lab hanya aktif untuk Take It Lab, mati total untuk Irama Kopi & Kasir-In
   const isTakeItLabBridgeActive = useMemo(() => {
     if (urlBrand === 'irama-kopi' || urlBrand === 'kasir-in') return false;
-    const tid = (state.settings.tenantId || '').toLowerCase();
+    const tid = effectiveTenantId.toLowerCase();
     const outlet = (state.settings.outletName || '').toLowerCase();
-    if (tid === 'irama-kopi-7f9a2c' || tid === 'kasir-in-main') return false;
+    if (tid === BRAND_TENANTS['irama-kopi'].tenantId || tid === BRAND_TENANTS['kasir-in'].tenantId) {
+      return false;
+    }
     if (outlet === 'irama kopi' || outlet === 'kasir-in') return false;
     return (
       urlBrand === 'takeitlab' ||
       tid === 'take-it-lab' ||
-      tid === 'take-it-lab-main' ||
+      tid === BRAND_TENANTS.takeitlab.tenantId ||
       outlet.includes('take it lab')
     );
-  }, [urlBrand, state.settings.tenantId, state.settings.outletName]);
+  }, [urlBrand, effectiveTenantId, state.settings.outletName]);
 
   useEffect(() => {
     if (!isTakeItLabBridgeActive) {
@@ -240,60 +287,14 @@ export default function App() {
     };
   }, [isTakeItLabBridgeActive, tilConfig]);
 
-  // Load persisted IndexedDB state on mount
+  // Load persisted IndexedDB state on mount & kunci brand/tenantId
   useEffect(() => {
     let mounted = true;
     (async () => {
       const saved = await loadAppState();
       if (mounted && saved) {
         const normalized = normalizeLoadedState(saved);
-        if (urlBrand === 'kasir-in') {
-          setState({
-            ...normalized,
-            settings: {
-              ...normalized.settings,
-              tenantId: 'kasir-in-main',
-              outletName:
-                normalized.settings.outletName === 'Take It Lab'
-                  ? 'Kasir-In'
-                  : normalized.settings.outletName || 'Kasir-In',
-              receiptFooter:
-                normalized.settings.receiptFooter ===
-                'Terima kasih telah berkunjung ke Take It Lab.'
-                  ? 'Terima kasih telah berkunjung.'
-                  : normalized.settings.receiptFooter,
-            },
-          });
-        } else if (urlBrand === 'irama-kopi') {
-          setState({
-            ...normalized,
-            settings: {
-              ...normalized.settings,
-              tenantId: 'irama-kopi-7f9a2c',
-              outletName: 'Irama Kopi',
-              receiptFooter: 'Terima kasih telah berkunjung ke Irama Kopi.',
-            },
-          });
-        } else if (urlBrand === 'takeitlab') {
-          setState({
-            ...normalized,
-            settings: {
-              ...normalized.settings,
-              tenantId:
-                normalized.settings.tenantId === 'irama-kopi-7f9a2c' ||
-                normalized.settings.tenantId === 'kasir-in-main'
-                  ? 'take-it-lab-main'
-                  : normalized.settings.tenantId || 'take-it-lab-main',
-              outletName:
-                normalized.settings.outletName === 'Irama Kopi' ||
-                normalized.settings.outletName === 'Kasir-In'
-                  ? 'Take It Lab'
-                  : normalized.settings.outletName || 'Take It Lab',
-            },
-          });
-        } else {
-          setState(normalized);
-        }
+        setState(applyBrandToState(normalized, urlBrand));
       }
       const q = await getOfflineQueue();
       if (mounted) {
@@ -306,11 +307,11 @@ export default function App() {
     };
   }, [urlBrand]);
 
-  // Save state whenever hydrated & changed
+  // Save state whenever hydrated & changed (selalu konsisten dengan urlBrand)
   useEffect(() => {
     if (!hydrated) return;
-    void saveAppState(state);
-  }, [state, hydrated]);
+    void saveAppState(applyBrandToState(state, urlBrand));
+  }, [state, hydrated, urlBrand]);
 
   // Apply custom theme CSS variables live
   useEffect(() => {
@@ -763,7 +764,15 @@ export default function App() {
           const totalDed = comp.qty * rawUsed;
           ing.stock = Math.max(0, ing.stock - totalDed);
           ing.updatedAt = nowIso;
-          pushLog('ingredient', ing.id, ing.name, ing.unit, -totalDed, ing.stock, `${labelNote} · ${m.name}`);
+          pushLog(
+            'ingredient',
+            ing.id,
+            ing.name,
+            ing.unit,
+            -totalDed,
+            ing.stock,
+            `${labelNote} · ${m.name}`
+          );
         });
       }
       return {
@@ -896,8 +905,7 @@ export default function App() {
       total,
       paymentMethod: payload.paymentMethod,
       amountPaid: payload.amountPaid,
-      change:
-        payload.paymentMethod === 'cash' ? Math.max(0, payload.amountPaid - total) : 0,
+      change: payload.paymentMethod === 'cash' ? Math.max(0, payload.amountPaid - total) : 0,
       status: 'completed',
       createdAt: nowIso,
       synced: false,
@@ -913,7 +921,7 @@ export default function App() {
     }));
 
     void queueTenantMutation({
-      tenantId: state.settings.tenantId,
+      tenantId: effectiveTenantId,
       collection: 'transactions',
       operation: 'create',
       role: mode,
@@ -1464,7 +1472,8 @@ export default function App() {
               onUpdateSettings={(patch) => {
                 setState((prev) => ({
                   ...prev,
-                  settings: { ...prev.settings, ...patch },
+                  settings: applyBrandToState({ ...prev, settings: { ...prev.settings, ...patch } }, urlBrand)
+                    .settings,
                 }));
               }}
               onRecordPrinterTest={(station) => {
