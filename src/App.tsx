@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Menu, Lock, LockOpen } from 'lucide-react';
+import { AlertTriangle, Menu, Lock, LockOpen, LogOut, ShieldCheck } from 'lucide-react';
 import type {
   AppState,
   AuditLog,
@@ -73,7 +73,7 @@ const OWNER_ROUTES = new Set<SidebarRoute>([
 ]);
 
 const ROUTE_TITLES: Record<SidebarRoute, string> = {
-  pos: 'Transaksi Penjualan',
+  pos: 'Beranda · Kasir',
   purchases: 'Pembelian Supplier',
   consignment: 'Titip Barang (Konsinyasi)',
   mgmt_items: 'Barang / Jasa',
@@ -332,7 +332,7 @@ export default function App() {
     return state.staff.find((s) => s.id === sessionStaffId && s.active) || null;
   }, [state.staff, sessionStaffId]);
 
-  const isPreviewLocked = !sessionStaff && mode !== 'owner';
+  const isAuthGateVisible = !sessionStaff && mode !== 'owner';
   const switchTargetStaff = useMemo(
     () =>
       switchTargetStaffId
@@ -711,9 +711,37 @@ export default function App() {
     toast('Sesi staf ditutup.');
   }, [sessionStaff, toast]);
 
+  const handleExitApp = useCallback(() => {
+    const actor = mode === 'owner' ? 'Owner' : sessionStaff?.name || 'Staf';
+    setMobileDrawerOpen(false);
+    setPinRequest(null);
+    setSwitchTargetStaffId(null);
+    setPrintTx(null);
+    setPriceEditorItemId(null);
+    setSessionStaffId(null);
+    setMode('cashier');
+    setActiveRoute('pos');
+    setState((prev) => ({
+      ...prev,
+      auditLogs: appendAudit(prev, 'staff_logout', actor, `Keluar aplikasi/sesi (${actor}).`),
+    }));
+
+    const w = window as unknown as {
+      Android?: { exitApp?: () => void };
+      Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } };
+    };
+    try {
+      w.Android?.exitApp?.();
+      w.Capacitor?.Plugins?.App?.exitApp?.();
+    } catch {
+      // Abaikan jika bukan WebView native
+    }
+    toast('Sesi ditutup.');
+  }, [mode, sessionStaff, toast]);
+
   const handleNavigate = useCallback(
     (route: SidebarRoute) => {
-      if (isPreviewLocked) return;
+      if (isAuthGateVisible) return;
       setMobileDrawerOpen(false);
       if (mode !== 'owner') {
         const isStaffAllowed = sessionStaff
@@ -729,10 +757,10 @@ export default function App() {
       setActiveRoute(route);
       if (route === 'pos') setCashierTab('pos');
     },
-    [isPreviewLocked, mode, sessionStaff, activeStaff, toast]
+    [isAuthGateVisible, mode, sessionStaff, activeStaff, toast]
   );
 
-  const handleLockOrUnlockOwner = useCallback(() => {
+  const handleHeaderAccessAction = useCallback(() => {
     setMobileDrawerOpen(false);
     setPinRequest(null);
     setSwitchTargetStaffId(null);
@@ -751,12 +779,13 @@ export default function App() {
       }
       setState((prev) => ({
         ...prev,
-        auditLogs: appendAudit(prev, 'owner_lock', 'Owner', 'Mengunci sesi Owner secara manual.'),
+        auditLogs: appendAudit(prev, 'owner_lock', 'Owner', 'Mengunci sesi Owner dari header.'),
       }));
       toast('Mode Owner dikunci.');
-    } else {
-      requestOwnerUnlock('mgmt_items');
+      return;
     }
+
+    requestOwnerUnlock('mgmt_items');
   }, [mode, sessionStaff, activeRoute, requestOwnerUnlock, toast]);
 
   const handleAddToCart = (item: MenuItem, modifiers: ItemModifiers = {}, qty = 1) => {
@@ -1252,64 +1281,132 @@ export default function App() {
     });
   };
 
+  if (isAuthGateVisible) {
+    return (
+      <div className="min-h-screen bg-[#F2F4F1] text-[#141715] flex flex-col">
+        <header className="h-14 bg-white border-b border-[#E4E6E2] px-4 flex items-center justify-between">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-[#1B4332] text-white flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[14px] font-bold truncate">{state.settings.outletName}</div>
+              <div className="text-[11px] text-[#565E59] truncate">Portal Masuk Operasional</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => requestOwnerUnlock('mgmt_items')}
+            className="h-9 px-3 rounded-xl text-[12px] font-bold border border-[#D4D8D1] bg-white hover:bg-[#F2F4F1] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>Mode Owner</span>
+          </button>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4">
+          <div className="w-full max-w-md">
+            <StaffLoginGate
+              outletName={state.settings.outletName}
+              logoDataUrl={state.settings.logoDataUrl}
+              staff={state.staff}
+              demoModeEnabled={state.settings.demoModeEnabled !== false}
+              initialStaffId={activeStaff?.id}
+              onStaffAuthenticated={handleStaffAuthenticated}
+              onFailedAttempt={(staffName) => {
+                setState((prev) => ({
+                  ...prev,
+                  auditLogs: appendAudit(
+                    prev,
+                    'staff_login_failed',
+                    staffName,
+                    `Percobaan kode staf "${staffName}" gagal.`
+                  ),
+                }));
+              }}
+              onRequestOwnerMode={() => requestOwnerUnlock('mgmt_items')}
+            />
+          </div>
+        </main>
+
+        {pinRequest && (
+          <PinModal
+            open={true}
+            title={pinRequest.title}
+            description={pinRequest.description}
+            onCancel={() => setPinRequest(null)}
+            onFailedAttempt={() => {}}
+            onSuccess={() => {
+              const cb = pinRequest.onAuthorized;
+              setPinRequest(null);
+              cb();
+            }}
+          />
+        )}
+
+        {toastMsg && (
+          <div className="fixed bottom-4 right-4 z-50 rounded-xl bg-[#141715] text-white px-4 py-2.5 text-xs font-semibold shadow-lg">
+            {toastMsg}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-[#F6F7F5] text-[#141715]">
-      {!isPreviewLocked && (
-        <SidebarNav
-          activeRoute={activeRoute}
-          mode={mode}
-          outletName={state.settings.outletName}
-          logoDataUrl={state.settings.logoDataUrl}
-          cashierName={activeStaff?.name || state.settings.cashierName || 'Kasir'}
-          staffRoleLabel={sessionStaff?.role}
-          allowedRoutes={sessionStaff?.allowedRoutes}
-          autoLockLabel={
-            mode === 'owner' && autoLockSecondsLeft !== null
-              ? formatCountdown(autoLockSecondsLeft)
-              : null
-          }
-          criticalStockCount={criticalStockCount}
-          shiftReviewCount={shiftReviewCount}
-          mobileOpen={mobileDrawerOpen}
-          onCloseMobile={() => setMobileDrawerOpen(false)}
-          onNavigate={handleNavigate}
-          onBlockedNavigate={(label) => toast(`Akses "${label}" dibatasi oleh Owner.`)}
-          onLockOrUnlockOwner={handleLockOrUnlockOwner}
-          onStaffLogout={handleStaffLogout}
-        />
-      )}
+      <SidebarNav
+        activeRoute={activeRoute}
+        mode={mode}
+        outletName={state.settings.outletName}
+        logoDataUrl={state.settings.logoDataUrl}
+        cashierName={activeStaff?.name || state.settings.cashierName || 'Kasir'}
+        staffRoleLabel={sessionStaff?.role}
+        allowedRoutes={sessionStaff?.allowedRoutes}
+        autoLockLabel={
+          mode === 'owner' && autoLockSecondsLeft !== null
+            ? formatCountdown(autoLockSecondsLeft)
+            : null
+        }
+        criticalStockCount={criticalStockCount}
+        shiftReviewCount={shiftReviewCount}
+        mobileOpen={mobileDrawerOpen}
+        onCloseMobile={() => setMobileDrawerOpen(false)}
+        onNavigate={handleNavigate}
+        onBlockedNavigate={(label) => toast(`Akses "${label}" dibatasi oleh Owner.`)}
+        onLockOrUnlockOwner={handleHeaderAccessAction}
+        onStaffLogout={handleStaffLogout}
+      />
 
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur border-b border-[#E4E6E2] px-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            {!isPreviewLocked && (
-              <button
-                type="button"
-                onClick={() => setMobileDrawerOpen(true)}
-                aria-label="Buka menu navigasi"
-                className="lg:hidden w-10 h-10 rounded-xl border border-[#E4E6E2] flex items-center justify-center text-[#141715] cursor-pointer"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Buka menu navigasi"
+              className="lg:hidden w-10 h-10 rounded-xl border border-[#E4E6E2] flex items-center justify-center text-[#141715] cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="text-[15px] font-bold text-[#141715] truncate">
                   {ROUTE_TITLES[activeRoute]}
                 </h1>
-                {isPreviewLocked && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F2F4F1] text-[#565E59] border border-[#E4E6E2]">
-                    PREVIEW
-                  </span>
-                )}
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    mode === 'owner'
+                      ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
+                      : 'bg-[#F2F4F1] text-[#374151] border-[#E4E6E2]'
+                  }`}
+                >
+                  {mode === 'owner' ? 'OWNER' : 'KASIR'}
+                </span>
               </div>
               <p className="text-[11px] text-[#565E59] truncate">
                 {state.settings.outletName} ·{' '}
-                {isPreviewLocked
-                  ? 'Read-Only Preview Terkunci'
-                  : activeShift
-                    ? `Shift aktif: ${activeShift.cashierName}`
-                    : 'Belum ada shift aktif'}
+                {activeShift ? `Shift aktif: ${activeShift.cashierName}` : 'Belum ada shift aktif'}
               </p>
             </div>
           </div>
@@ -1317,12 +1414,12 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             {mode === 'owner' && autoLockSecondsLeft !== null && (
               <span className="hidden sm:inline-flex px-2.5 py-1 rounded-lg bg-[#FEF3C7] text-[#92400E] text-[11px] font-mono font-bold tabular-nums">
-                Auto-lock {formatCountdown(autoLockSecondsLeft)}
+                {formatCountdown(autoLockSecondsLeft)}
               </span>
             )}
             <button
               type="button"
-              onClick={handleLockOrUnlockOwner}
+              onClick={handleHeaderAccessAction}
               className={`h-9 px-3 rounded-xl text-[12px] font-bold flex items-center gap-1.5 border cursor-pointer ${
                 mode === 'owner'
                   ? 'bg-[#141715] text-white border-[#141715]'
@@ -1332,14 +1429,22 @@ export default function App() {
               {mode === 'owner' ? (
                 <>
                   <LockOpen className="w-3.5 h-3.5" />
-                  <span>Owner</span>
+                  <span>Kunci Owner</span>
                 </>
               ) : (
                 <>
                   <Lock className="w-3.5 h-3.5" />
-                  <span>Owner</span>
+                  <span>Mode Owner</span>
                 </>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={handleExitApp}
+              className="h-9 px-3 rounded-xl text-[12px] font-bold flex items-center gap-1.5 border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar</span>
             </button>
           </div>
         </header>
@@ -2279,29 +2384,6 @@ export default function App() {
             )}
         </main>
       </div>
-
-      {isPreviewLocked && (
-        <StaffLoginGate
-          outletName={state.settings.outletName}
-          logoDataUrl={state.settings.logoDataUrl}
-          staff={state.staff}
-          demoModeEnabled={state.settings.demoModeEnabled !== false}
-          initialStaffId={activeStaff?.id}
-          onStaffAuthenticated={handleStaffAuthenticated}
-          onFailedAttempt={(staffName) => {
-            setState((prev) => ({
-              ...prev,
-              auditLogs: appendAudit(
-                prev,
-                'staff_login_failed',
-                staffName,
-                `Percobaan kode staf "${staffName}" gagal.`
-              ),
-            }));
-          }}
-          onRequestOwnerMode={() => requestOwnerUnlock('mgmt_items')}
-        />
-      )}
 
       {switchTargetStaff && (
         <RoleSwitchModal
