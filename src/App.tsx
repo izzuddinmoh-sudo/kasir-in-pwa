@@ -26,7 +26,7 @@ import {
   clearOfflineQueue,
   getOfflineQueue,
   loadAppState,
-  markOfflineQueueSynced,
+  markQueueSynced,
   saveAppState,
 } from './lib/db';
 import { flushOfflineQueue, queueTenantMutation } from './lib/firebase';
@@ -464,7 +464,9 @@ export default function App() {
   }, []);
 
   const syncAllQueues = useCallback(
-    async (notifyOnEmpty = false): Promise<{ syncedCount: number; remainingCount: number; error?: string }> => {
+    async (
+      notifyOnEmpty = false
+    ): Promise<{ syncedCount: number; remainingCount: number; error?: string }> => {
       const currentState = stateRef.current;
       const tenantId = urlBrand
         ? BRAND_TENANTS[urlBrand].tenantId
@@ -473,7 +475,6 @@ export default function App() {
       const idbQueue = await getOfflineQueue();
       const pendingIdb = idbQueue.filter((e) => !e.synced);
 
-      // Pastikan transaksi lokal yang belum tersinkron juga masuk ke antrean Firestore
       const unsyncedTxs = currentState.transactions.filter(
         (t) => t.status === 'completed' && !t.synced
       );
@@ -493,9 +494,8 @@ export default function App() {
 
       const flushRes = await flushOfflineQueue(tenantId);
 
-      // Tandai item IndexedDB yang sudah tersinkron bila flush tidak menyisakan error
       if (flushRes.remainingCount === 0 && pendingIdb.length > 0) {
-        await markOfflineQueueSynced(pendingIdb.map((item) => item.id));
+        await markQueueSynced(pendingIdb.map((item) => item.id));
       } else if (flushRes.syncedCount > 0 && !flushRes.lastError) {
         await clearOfflineQueue();
       }
