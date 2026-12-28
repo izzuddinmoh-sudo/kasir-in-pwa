@@ -108,7 +108,11 @@ function getUrlBrandOverride(): BrandOverride {
   if (typeof window === 'undefined') return null;
   try {
     const url = new URL(window.location.href);
-    const brand = (url.searchParams.get('brand') || '').trim().toLowerCase();
+    const raw =
+      url.searchParams.get('brand') ||
+      (import.meta.env.VITE_DEFAULT_BRAND as string | undefined) ||
+      '';
+    const brand = raw.trim().toLowerCase();
     if (brand === 'kasir-in') return 'kasir-in';
     if (brand === 'takeitlab' || brand === 'take-it-lab' || brand === 'til') return 'takeitlab';
     if (brand === 'irama-kopi' || brand === 'irama' || brand === 'iramakopi') return 'irama-kopi';
@@ -2114,3 +2118,425 @@ export default function App() {
     </div>
   );
 }
+```[cite: 9]
+
+---
+
+## File 2: `.github/workflows/build-apk.yml`
+
+```yaml
+name: Build Android APK (WebView Direct)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: 'Nama aplikasi di layar HP'
+        required: true
+        default: 'Kasir-In'
+      package_id:
+        description: 'Package ID Android'
+        required: true
+        default: 'io.github.izzuddinmoh_sudo.kasir_in_pwa'
+      brand:
+        description: 'Brand/tenant awal (irama-kopi, takeitlab, kasir-in, atau kosong)'
+        required: false
+        default: 'irama-kopi'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      KEYSTORE_PASS: kasir123
+      KEY_ALIAS: kasir
+      ANDROID_SDK_ROOT: /home/runner/android-sdk
+      ANDROID_HOME: /home/runner/android-sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache SDK & Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            /home/runner/android-sdk
+          key: webview-gradle-v6-${{ runner.os }}-${{ hashFiles('.github/workflows/build-apk.yml') }}
+
+      - name: Install Android SDK (35)
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+            rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/cmdtools/cmdline-tools "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          fi
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build signed release APK
+        run: |
+          set -euo pipefail
+          APP_NAME="${{ github.event.inputs.app_name || 'Kasir-In' }}"
+          PKG_ID="${{ github.event.inputs.package_id || 'io.github.izzuddinmoh_sudo.kasir_in_pwa' }}"
+          BRAND="${{ github.event.inputs.brand || '' }}"
+          BASE_URL="https://izzuddinmoh-sudo.github.io/kasir-in-pwa/"
+          if [ -n "$BRAND" ]; then
+            URL="${BASE_URL}?brand=${BRAND}"
+          else
+            URL="$BASE_URL"
+          fi
+          PKG_PATH="$(echo "$PKG_ID" | tr '.' '/')"
+
+          rm -rf twa-app apk-out
+          mkdir -p "twa-app/app/src/main/java/$PKG_PATH" "twa-app/app/src/main/res/values"
+          cd twa-app
+
+          cat <<EOF > settings.gradle
+          rootProject.name = 'KasirInApp'
+          include ':app'
+          EOF
+
+          cat <<EOF > build.gradle
+          buildscript {
+            repositories { google(); mavenCentral() }
+            dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
+          }
+          allprojects {
+            repositories { google(); mavenCentral() }
+          }
+          EOF
+
+          cat <<EOF > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+
+          cat <<EOF > local.properties
+          sdk.dir=$ANDROID_SDK_ROOT
+          EOF
+
+          cat <<EOF > app/build.gradle
+          plugins { id 'com.android.application' }
+          android {
+            namespace '$PKG_ID'
+            compileSdk 35
+            defaultConfig {
+              applicationId '$PKG_ID'
+              minSdk 21
+              targetSdk 35
+              versionCode 7
+              versionName '1.0.6'
+            }
+            signingConfigs {
+              release {
+                storeFile file('../android.keystore')
+                storePassword '$KEYSTORE_PASS'
+                keyAlias '$KEY_ALIAS'
+                keyPassword '$KEYSTORE_PASS'
+              }
+            }
+            buildTypes {
+              release {
+                signingConfig signingConfigs.release
+                minifyEnabled false
+              }
+            }
+          }
+          EOF
+
+          cat <<EOF > app/src/main/res/values/strings.xml
+          <resources>
+            <string name="app_name">$APP_NAME</string>
+          </resources>
+          EOF
+
+          ICON_SRC=""
+          for f in ../public/pwa-512x512.png ../public/pwa-192x192.png ../public/android-chrome-512x512.png ../src/assets/pwa-512x512.png; do
+            if [ -f "$f" ]; then
+              ICON_SRC="$f"
+              break
+            fi
+          done
+
+          if [ -z "$ICON_SRC" ]; then
+            curl -fsSL "https://izzuddinmoh-sudo.github.io/kasir-in-pwa/pwa-512x512.png" -o /tmp/icon-src.png || true
+            if [ -s /tmp/icon-src.png ]; then
+              ICON_SRC="/tmp/icon-src.png"
+            fi
+          fi
+
+          for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "app/src/main/res/$d"
+            if [ -n "$ICON_SRC" ] && [ -f "$ICON_SRC" ]; then
+              cp -f "$ICON_SRC" "app/src/main/res/$d/ic_launcher.png"
+              cp -f "$ICON_SRC" "app/src/main/res/$d/ic_launcher_round.png"
+            fi
+          done
+
+          cat <<'EOF' > "app/src/main/java/$PKG_PATH/MainActivity.java"
+          package __PKG_ID__;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.webkit.CookieManager;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.FrameLayout;
+          import android.widget.ProgressBar;
+
+          public class MainActivity extends Activity {
+            private static final String TARGET_URL = "__TARGET_URL__";
+            private static final int FILE_CHOOSER_REQUEST = 1001;
+
+            private WebView webView;
+            private ProgressBar progressBar;
+            private ValueCallback<Uri[]> filePathCallback;
+            private boolean hadError = false;
+
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+
+              FrameLayout root = new FrameLayout(this);
+              root.setBackgroundColor(Color.parseColor("#0f172a"));
+
+              webView = new WebView(this);
+              webView.setBackgroundColor(Color.parseColor("#0f172a"));
+              root.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+              ));
+
+              progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+              progressBar.setMax(100);
+              FrameLayout.LayoutParams pbParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                12,
+                Gravity.TOP
+              );
+              root.addView(progressBar, pbParams);
+
+              setContentView(root);
+
+              CookieManager cm = CookieManager.getInstance();
+              cm.setAcceptCookie(true);
+              cm.setAcceptThirdPartyCookies(webView, true);
+
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setAllowFileAccess(true);
+              s.setAllowContentAccess(true);
+              s.setLoadWithOverviewMode(true);
+              s.setUseWideViewPort(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+              s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+
+              webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                  Uri uri = request != null ? request.getUrl() : null;
+                  if (uri == null) return false;
+
+                  String scheme = uri.getScheme();
+                  if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                    return false;
+                  }
+
+                  try {
+                    Intent intent;
+                    if ("intent".equalsIgnoreCase(scheme)) {
+                      intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+                    } else {
+                      intent = new Intent(Intent.ACTION_VIEW, uri);
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                  } catch (Exception ignored) {
+                  }
+                  return true;
+                }
+
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                  super.onPageFinished(view, url);
+                  if (!hadError) {
+                    progressBar.setVisibility(View.GONE);
+                  }
+                }
+
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                  if (request == null || !request.isForMainFrame()) return;
+                  if (error != null && error.getErrorCode() == WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
+                    return;
+                  }
+                  hadError = true;
+                  progressBar.setVisibility(View.GONE);
+                  String desc = error != null && error.getDescription() != null
+                    ? error.getDescription().toString()
+                    : "Koneksi terputus";
+                  String errHtml = "<html><body style='background:#0f172a;color:#f8fafc;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;padding:24px;text-align:center;'>"
+                    + "<h3>Gagal memuat aplikasi</h3>"
+                    + "<p style='color:#94a3b8;font-size:14px;'>" + desc + "</p>"
+                    + "<button onclick=\"location.href='" + TARGET_URL + "'\" style='margin-top:16px;padding:12px 24px;border:0;border-radius:8px;background:#38bdf8;color:#0f172a;font-weight:bold;'>Coba Lagi</button>"
+                    + "</body></html>";
+                  view.loadDataWithBaseURL(TARGET_URL, errHtml, "text/html", "UTF-8", null);
+                }
+              });
+
+              webView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public void onProgressChanged(WebView view, int newProgress) {
+                  progressBar.setVisibility(newProgress < 100 ? View.VISIBLE : View.GONE);
+                  progressBar.setProgress(newProgress);
+                }
+
+                @Override
+                public boolean onShowFileChooser(
+                  WebView webView,
+                  ValueCallback<Uri[]> filePathCallback,
+                  FileChooserParams fileChooserParams
+                ) {
+                  if (MainActivity.this.filePathCallback != null) {
+                    MainActivity.this.filePathCallback.onReceiveValue(null);
+                  }
+                  MainActivity.this.filePathCallback = filePathCallback;
+
+                  Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType("image/*");
+
+                  if (fileChooserParams != null && fileChooserParams.getAcceptTypes() != null && fileChooserParams.getAcceptTypes().length > 0) {
+                    String firstAccept = fileChooserParams.getAcceptTypes()[0];
+                    if (firstAccept != null && !firstAccept.isEmpty() && !firstAccept.equals("*/*")) {
+                      intent.setType(firstAccept);
+                    }
+                  }
+
+                  Intent chooser = Intent.createChooser(intent, "Pilih Logo");
+                  try {
+                    startActivityForResult(chooser, FILE_CHOOSER_REQUEST);
+                  } catch (Exception e) {
+                    MainActivity.this.filePathCallback = null;
+                    return false;
+                  }
+                  return true;
+                }
+              });
+
+              hadError = false;
+              webView.loadUrl(TARGET_URL);
+            }
+
+            @Override
+            protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+              super.onActivityResult(requestCode, resultCode, data);
+              if (requestCode != FILE_CHOOSER_REQUEST) return;
+
+              if (filePathCallback == null) return;
+              Uri[] results = null;
+              if (resultCode == Activity.RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                  int count = data.getClipData().getItemCount();
+                  results = new Uri[count];
+                  for (int i = 0; i < count; i++) {
+                    results[i] = data.getClipData().getItemAt(i).getUri();
+                  }
+                } else if (data.getData() != null) {
+                  results = new Uri[] { data.getData() };
+                }
+              }
+              filePathCallback.onReceiveValue(results);
+              filePathCallback = null;
+            }
+
+            @Override
+            public void onBackPressed() {
+              if (webView != null && webView.canGoBack()) {
+                webView.goBack();
+              } else {
+                super.onBackPressed();
+              }
+            }
+          }
+          EOF
+
+          sed -i "s|__PKG_ID__|$PKG_ID|g; s|__TARGET_URL__|$URL|g" "app/src/main/java/$PKG_PATH/MainActivity.java"
+
+          cat <<EOF > app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+            <application
+              android:label="@string/app_name"
+              android:icon="@mipmap/ic_launcher"
+              android:roundIcon="@mipmap/ic_launcher_round"
+              android:usesCleartextTraffic="true"
+              android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          keytool -genkeypair -v \
+            -keystore ./android.keystore \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+            -dname "CN=DinAbi, OU=Dev, O=KasirIn, L=Pamekasan, S=EastJava, C=ID"
+
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp/gradle-bin
+          /tmp/gradle-bin/gradle-8.7/bin/gradle assembleRelease --no-daemon
+
+          mkdir -p ../apk-out
+          find app/build/outputs/apk -name "*.apk" -exec cp -v {} ../apk-out/ \;
+          ls -la ../apk-out/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasir-in-pwa-apk
+          path: apk-out/*.apk
+          if-no-files-found: error
+          
