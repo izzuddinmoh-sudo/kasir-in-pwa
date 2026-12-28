@@ -1,9 +1,6 @@
 import type { PinAuthState } from './types';
 
 const PIN_STORAGE_KEY = 'takeitlab_owner_pin_auth_v1';
-const MAX_ATTEMPTS = 3;
-const BASE_LOCK_MS = 60_000; // 60 seconds
-const ESCALATED_LOCK_MS = 180_000; // 3 minutes
 
 // Pre-computed salted SHA-256 hash for initial owner setup (no raw PIN stored in code or localStorage).
 const DEFAULT_SALT = 'til_v1_9f8e7d6c5b4a';
@@ -138,9 +135,9 @@ export function loadPinAuthState(): PinAuthState {
         return {
           salt: parsed.salt,
           hash: parsed.hash,
-          failedAttempts: typeof parsed.failedAttempts === 'number' ? parsed.failedAttempts : 0,
-          lockedUntil: typeof parsed.lockedUntil === 'number' ? parsed.lockedUntil : null,
-          lockCount: typeof parsed.lockCount === 'number' ? parsed.lockCount : 0,
+          failedAttempts: 0,
+          lockedUntil: null,
+          lockCount: 0,
         };
       }
     }
@@ -167,10 +164,8 @@ export function savePinAuthState(state: PinAuthState): void {
   }
 }
 
-export function getRemainingLockSeconds(state: PinAuthState): number {
-  if (!state.lockedUntil) return 0;
-  const diff = state.lockedUntil - Date.now();
-  return diff > 0 ? Math.ceil(diff / 1000) : 0;
+export function getRemainingLockSeconds(_state: PinAuthState): number {
+  return 0;
 }
 
 export interface PinVerifyResult {
@@ -184,76 +179,34 @@ export interface PinVerifyResult {
 
 export async function verifyOwnerPin(pin: string): Promise<PinVerifyResult> {
   const current = loadPinAuthState();
-  const rem = getRemainingLockSeconds(current);
-  if (rem > 0) {
-    return {
-      ok: false,
-      locked: true,
-      remainingSeconds: rem,
-      attemptsLeft: 0,
-      justLocked: false,
-      nextState: current,
-    };
-  }
-
-  // Clear expired lock before evaluating
-  const cleanState: PinAuthState =
-    current.lockedUntil !== null
-      ? { ...current, lockedUntil: null, failedAttempts: 0 }
-      : { ...current };
+  const cleanState: PinAuthState = {
+    ...current,
+    failedAttempts: 0,
+    lockedUntil: null,
+    lockCount: 0,
+  };
 
   const computed = await hashPin(pin, cleanState.salt);
   if (constantTimeEqual(computed, cleanState.hash)) {
-    const nextState: PinAuthState = {
-      ...cleanState,
-      failedAttempts: 0,
-      lockedUntil: null,
-    };
-    savePinAuthState(nextState);
+    savePinAuthState(cleanState);
     return {
       ok: true,
       locked: false,
       remainingSeconds: 0,
-      attemptsLeft: MAX_ATTEMPTS,
-      justLocked: false,
-      nextState,
-    };
-  }
-
-  const nextAttempts = cleanState.failedAttempts + 1;
-  if (nextAttempts >= MAX_ATTEMPTS) {
-    const nextLockCount = cleanState.lockCount + 1;
-    const duration = nextLockCount >= 2 ? ESCALATED_LOCK_MS : BASE_LOCK_MS;
-    const nextState: PinAuthState = {
-      ...cleanState,
-      failedAttempts: nextAttempts,
-      lockedUntil: Date.now() + duration,
-      lockCount: nextLockCount,
-    };
-    savePinAuthState(nextState);
-    return {
-      ok: false,
-      locked: true,
-      remainingSeconds: Math.ceil(duration / 1000),
       attemptsLeft: 0,
-      justLocked: true,
-      nextState,
+      justLocked: false,
+      nextState: cleanState,
     };
   }
 
-  const nextState: PinAuthState = {
-    ...cleanState,
-    failedAttempts: nextAttempts,
-    lockedUntil: null,
-  };
-  savePinAuthState(nextState);
+  savePinAuthState(cleanState);
   return {
     ok: false,
     locked: false,
     remainingSeconds: 0,
-    attemptsLeft: MAX_ATTEMPTS - nextAttempts,
+    attemptsLeft: 0,
     justLocked: false,
-    nextState,
+    nextState: cleanState,
   };
 }
 
@@ -266,12 +219,7 @@ export async function updateOwnerPin(
   }
   const verify = await verifyOwnerPin(currentPin);
   if (!verify.ok) {
-    return {
-      ok: false,
-      error: verify.locked
-        ? `PIN terkunci sementara (${verify.remainingSeconds} dtk).`
-        : `PIN lama salah. Sisa percobaan: ${verify.attemptsLeft}.`,
-    };
+    return { ok: false, error: 'PIN lama salah. Silakan coba lagi.' };
   }
   const newSalt = generateSalt();
   const newHash = await hashPin(newPin, newSalt);
@@ -288,8 +236,6 @@ export async function updateOwnerPin(
 /* ================= STAFF ACCESS CODE GATE ================= */
 
 const STAFF_GATE_KEY = 'takeitlab_staff_gate_auth_v1';
-const STAFF_MAX_ATTEMPTS = 5;
-const STAFF_LOCK_MS = 60_000;
 
 interface StaffGateThrottle {
   failedAttempts: number;
@@ -297,18 +243,6 @@ interface StaffGateThrottle {
 }
 
 export function loadStaffGateThrottle(): StaffGateThrottle {
-  try {
-    const raw = localStorage.getItem(STAFF_GATE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StaffGateThrottle>;
-      return {
-        failedAttempts: typeof parsed.failedAttempts === 'number' ? parsed.failedAttempts : 0,
-        lockedUntil: typeof parsed.lockedUntil === 'number' ? parsed.lockedUntil : null,
-      };
-    }
-  } catch {
-    // ignore storage read errors
-  }
   return { failedAttempts: 0, lockedUntil: null };
 }
 
@@ -321,10 +255,7 @@ function saveStaffGateThrottle(next: StaffGateThrottle): void {
 }
 
 export function getStaffGateLockSeconds(): number {
-  const st = loadStaffGateThrottle();
-  if (!st.lockedUntil) return 0;
-  const diff = st.lockedUntil - Date.now();
-  return diff > 0 ? Math.ceil(diff / 1000) : 0;
+  return 0;
 }
 
 export async function createStaffCodeCredential(
@@ -387,25 +318,22 @@ export function getDemoCodeHint(staffId: string): string | null {
 
 export async function verifyStaffCodeForMember(
   rawCode: string,
-  member: { id: string; name: string; active: boolean; accessCodeSalt?: string; accessCodeHash?: string } | undefined
+  member:
+    | {
+        id: string;
+        name: string;
+        active: boolean;
+        accessCodeSalt?: string;
+        accessCodeHash?: string;
+      }
+    | undefined
 ): Promise<StaffCodeVerifyResult> {
-  const lockSec = getStaffGateLockSeconds();
-  if (lockSec > 0) {
-    return {
-      ok: false,
-      locked: true,
-      remainingSeconds: lockSec,
-      attemptsLeft: 0,
-      error: `Terlalu banyak percobaan. Coba lagi dalam ${lockSec} detik.`,
-    };
-  }
-
   if (!member || !member.active) {
     return {
       ok: false,
       locked: false,
       remainingSeconds: 0,
-      attemptsLeft: STAFF_MAX_ATTEMPTS,
+      attemptsLeft: 0,
       error: 'Pilih posisi/nama staf yang aktif.',
     };
   }
@@ -415,7 +343,7 @@ export async function verifyStaffCodeForMember(
       ok: false,
       locked: false,
       remainingSeconds: 0,
-      attemptsLeft: STAFF_MAX_ATTEMPTS,
+      attemptsLeft: 0,
       error: `Kode untuk ${member.name} belum diatur oleh Owner.`,
     };
   }
@@ -426,7 +354,7 @@ export async function verifyStaffCodeForMember(
       ok: false,
       locked: false,
       remainingSeconds: 0,
-      attemptsLeft: STAFF_MAX_ATTEMPTS,
+      attemptsLeft: 0,
       error: `Masukkan kode khusus untuk ${member.name}.`,
     };
   }
@@ -439,35 +367,17 @@ export async function verifyStaffCodeForMember(
       staffId: member.id,
       locked: false,
       remainingSeconds: 0,
-      attemptsLeft: STAFF_MAX_ATTEMPTS,
-    };
-  }
-
-  const current = loadStaffGateThrottle();
-  const baseAttempts = current.lockedUntil !== null ? 0 : current.failedAttempts;
-  const nextAttempts = baseAttempts + 1;
-  if (nextAttempts >= STAFF_MAX_ATTEMPTS) {
-    saveStaffGateThrottle({
-      failedAttempts: nextAttempts,
-      lockedUntil: Date.now() + STAFF_LOCK_MS,
-    });
-    return {
-      ok: false,
-      locked: true,
-      remainingSeconds: Math.ceil(STAFF_LOCK_MS / 1000),
       attemptsLeft: 0,
-      error: 'Terlalu banyak percobaan gagal. Dikunci sementara 60 detik.',
     };
   }
 
-  saveStaffGateThrottle({ failedAttempts: nextAttempts, lockedUntil: null });
-  const left = STAFF_MAX_ATTEMPTS - nextAttempts;
+  saveStaffGateThrottle({ failedAttempts: 0, lockedUntil: null });
   return {
     ok: false,
     locked: false,
     remainingSeconds: 0,
-    attemptsLeft: left,
-    error: `Kode untuk ${member.name} salah. Sisa percobaan: ${left}.`,
+    attemptsLeft: 0,
+    error: `Kode untuk ${member.name} salah. Silakan coba lagi.`,
   };
 }
 
@@ -475,17 +385,6 @@ export async function verifyStaffCodeAgainstList(
   rawCode: string,
   staffList: { id: string; active: boolean; accessCodeSalt?: string; accessCodeHash?: string }[]
 ): Promise<StaffCodeVerifyResult> {
-  const lockSec = getStaffGateLockSeconds();
-  if (lockSec > 0) {
-    return {
-      ok: false,
-      locked: true,
-      remainingSeconds: lockSec,
-      attemptsLeft: 0,
-      error: `Terlalu banyak percobaan. Coba lagi dalam ${lockSec} detik.`,
-    };
-  }
-
   const normalized = rawCode.trim();
   const configuredStaff = staffList.filter(
     (s) => s.active && Boolean(s.accessCodeSalt && s.accessCodeHash)
@@ -495,7 +394,7 @@ export async function verifyStaffCodeAgainstList(
       ok: false,
       locked: false,
       remainingSeconds: 0,
-      attemptsLeft: STAFF_MAX_ATTEMPTS,
+      attemptsLeft: 0,
       error: 'Belum ada kode staf aktif. Masuk Mode Owner untuk membuat kode staf.',
     };
   }
@@ -505,7 +404,7 @@ export async function verifyStaffCodeAgainstList(
       ok: false,
       locked: false,
       remainingSeconds: 0,
-      attemptsLeft: STAFF_MAX_ATTEMPTS,
+      attemptsLeft: 0,
       error: 'Masukkan kode khusus staf.',
     };
   }
@@ -525,35 +424,16 @@ export async function verifyStaffCodeAgainstList(
       staffId: matchedId,
       locked: false,
       remainingSeconds: 0,
-      attemptsLeft: STAFF_MAX_ATTEMPTS,
-    };
-  }
-
-  const current = loadStaffGateThrottle();
-  const baseAttempts = current.lockedUntil !== null ? 0 : current.failedAttempts;
-  const nextAttempts = baseAttempts + 1;
-  if (nextAttempts >= STAFF_MAX_ATTEMPTS) {
-    saveStaffGateThrottle({
-      failedAttempts: nextAttempts,
-      lockedUntil: Date.now() + STAFF_LOCK_MS,
-    });
-    return {
-      ok: false,
-      locked: true,
-      remainingSeconds: Math.ceil(STAFF_LOCK_MS / 1000),
       attemptsLeft: 0,
-      error: 'Terlalu banyak percobaan gagal. Dikunci sementara 60 detik.',
     };
   }
 
-  saveStaffGateThrottle({ failedAttempts: nextAttempts, lockedUntil: null });
-  const left = STAFF_MAX_ATTEMPTS - nextAttempts;
+  saveStaffGateThrottle({ failedAttempts: 0, lockedUntil: null });
   return {
     ok: false,
     locked: false,
     remainingSeconds: 0,
-    attemptsLeft: left,
-    error: `Kode staf tidak valid. Sisa percobaan: ${left}.`,
+    attemptsLeft: 0,
+    error: 'Kode staf tidak valid. Silakan coba lagi.',
   };
 }
-
