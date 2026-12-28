@@ -3,7 +3,7 @@ import { KeyRound, Lock, LockOpen, ShieldCheck, UserCheck } from 'lucide-react';
 import type { StaffMember } from '../lib/types';
 import { verifyStaffCodeForMember } from '../lib/security';
 
-interface StaffLoginGateProps {
+export interface StaffLoginGateProps {
   outletName: string;
   logoDataUrl?: string;
   staff: StaffMember[];
