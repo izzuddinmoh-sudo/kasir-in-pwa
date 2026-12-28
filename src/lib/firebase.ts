@@ -152,6 +152,7 @@ export interface SyncResult {
   pendingCount: number;
   mode: 'stub-local' | 'firestore';
   message: string;
+  lastError?: string;
 }
 
 export async function flushOfflineQueue(): Promise<SyncResult> {
@@ -188,6 +189,7 @@ export async function flushOfflineQueue(): Promise<SyncResult> {
   }
 
   const syncedIds: string[] = [];
+  let lastError: string | undefined;
 
   for (const item of pending) {
     try {
@@ -215,8 +217,9 @@ export async function flushOfflineQueue(): Promise<SyncResult> {
       }
 
       syncedIds.push(item.id);
-    } catch {
-      // Biarkan item gagal tetap pending untuk dicoba lagi pada flush berikutnya
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      console.warn('[firebase-sync] gagal kirim item:', item.id, item.tenantId, item.collection, err);
     }
   }
 
@@ -229,9 +232,10 @@ export async function flushOfflineQueue(): Promise<SyncResult> {
     syncedCount: syncedIds.length,
     pendingCount: remaining,
     mode: 'firestore',
+    lastError,
     message:
       remaining === 0
         ? `${syncedIds.length} mutasi berhasil dikirim ke Firestore.`
-        : `${syncedIds.length} mutasi terkirim, ${remaining} masih menunggu di antrean.`,
+        : `${syncedIds.length} mutasi terkirim, ${remaining} masih menunggu di antrean.${lastError ? ` (${lastError})` : ''}`,
   };
 }
