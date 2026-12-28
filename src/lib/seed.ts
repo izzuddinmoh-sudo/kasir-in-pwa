@@ -17,6 +17,18 @@ const now = new Date();
 const isoMinutesAgo = (mins: number) =>
   new Date(now.getTime() - mins * 60_000).toISOString();
 
+function isKasirInDefaultBrand(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const url = new URL(window.location.href);
+    const qBrand = (url.searchParams.get('brand') || '').toLowerCase();
+    const hashBrand = (url.hash || '').toLowerCase();
+    return qBrand === 'kasir-in' || hashBrand.includes('brand=kasir-in');
+  } catch {
+    return false;
+  }
+}
+
 const defaultCategories: CategoryRecord[] = [
   { id: 'cat_air', name: 'air', slug: 'air' },
   { id: 'cat_eskop', name: 'eskop', slug: 'eskop' },
@@ -453,7 +465,6 @@ const seedItems: MenuItem[] = [
     unit: 'pack',
     updatedAt: isoMinutesAgo(180),
   },
-  // Bundling Menu
   {
     id: 'item_bundle_pagi',
     sku: 'BND-01',
@@ -462,7 +473,7 @@ const seedItems: MenuItem[] = [
     category: 'food',
     stock_type: 'bundle',
     station: 'kitchen',
-    sell_price: 33000, // Normal 18k + 19k = 37k
+    sell_price: 33000,
     channel_pricing: defaultChannelPricing(20),
     stock: 0,
     min_stock: 0,
@@ -645,137 +656,139 @@ const seedStockLogs: StockLogEntry[] = [
 
 const shiftId = 'shift_initial_01';
 
-const seedTransactions: Transaction[] = [
-  {
-    id: 'tx_seed_1',
-    orderNo: 'TIL-SEED-001',
-    shiftId,
-    channel: 'offline',
-    tableOrQueue: 'Meja 02',
-    cashierName: 'Raka',
-    staffId: 'staff_raka',
-    staffName: 'Raka',
-    commissionRatePct: 2,
-    commissionAmount: 1208,
-    visitorCount: 2,
-    items: [
-      {
-        itemId: 'item_eskop_susu',
-        name: 'Es Kopi Susu Lab',
-        category: 'eskop',
-        station: 'bar',
-        stock_type: 'recipe',
-        qty: 2,
-        original_price_snapshot: 18000,
-        promo_discount_pct: 10,
-        promo_label: 'KOPI10',
-        sell_price_snapshot: 16200,
-        hpp_snapshot: 9425,
-        modifiers: { size: 'Reg', ice: 'Normal', sugar: 'Less' },
-        raw_deducted: 2,
-        recipe_snapshot: [
-          { ingredientId: 'ing_coffee', qty: 18 },
-          { ingredientId: 'ing_milk', qty: 120 },
-          { ingredientId: 'ing_aren', qty: 25 },
-          { ingredientId: 'ing_ice', qty: 130 },
-          { ingredientId: 'ing_cup', qty: 1 },
-        ],
-      },
-      {
-        itemId: 'item_food_ayam',
-        name: 'Nasi Ayam Crispy',
-        category: 'food',
-        station: 'kitchen',
-        stock_type: 'recipe',
-        qty: 1,
-        original_price_snapshot: 28000,
-        sell_price_snapshot: 28000,
-        hpp_snapshot: 9940,
-        modifiers: { note: 'Sambal pisah' },
-        raw_deducted: 1,
-        recipe_snapshot: [
-          { ingredientId: 'ing_chicken', qty: 130 },
-          { ingredientId: 'ing_rice', qty: 150 },
-        ],
-      },
-    ],
-    subtotal: 60400,
-    discount: 0,
-    dppAmount: 60400,
-    taxName: 'PB1',
-    taxRatePct: 10,
-    taxInclusive: false,
-    taxAmount: 6040,
-    total: 66440,
-    paymentMethod: 'cash',
-    amountPaid: 100000,
-    change: 33560,
-    status: 'completed',
-    createdAt: isoMinutesAgo(95),
-    synced: true,
-  },
-  {
-    id: 'tx_seed_2',
-    orderNo: 'TIL-SEED-002',
-    shiftId,
-    channel: 'grabfood',
-    tableOrQueue: 'GF-882',
-    cashierName: 'Raka',
-    staffId: 'staff_dinda',
-    staffName: 'Dinda',
-    commissionRatePct: 3,
-    commissionAmount: 1554,
-    visitorCount: 1,
-    items: [
-      {
-        itemId: 'item_ice_matcha',
-        name: 'Matcha Latte Ice',
-        category: 'ice',
-        station: 'bar',
-        stock_type: 'recipe',
-        qty: 1,
-        original_price_snapshot: 29000,
-        sell_price_snapshot: 29000,
-        hpp_snapshot: 8475,
-        modifiers: { size: 'Reg', ice: 'Less', sugar: 'Less' },
-        raw_deducted: 1,
-        recipe_snapshot: [
-          { ingredientId: 'ing_matcha', qty: 10 },
-          { ingredientId: 'ing_milk', qty: 140 },
-          { ingredientId: 'ing_aren', qty: 15 },
-          { ingredientId: 'ing_ice', qty: 130 },
-          { ingredientId: 'ing_cup', qty: 1 },
-        ],
-      },
-      {
-        itemId: 'item_food_croissant',
-        name: 'Croissant Butter',
-        category: 'food',
-        station: 'kitchen',
-        stock_type: 'finished',
-        qty: 1,
-        original_price_snapshot: 22800,
-        sell_price_snapshot: 22800,
-        hpp_snapshot: 8800,
-        modifiers: { note: 'Hangatkan' },
-      },
-    ],
-    subtotal: 51800,
-    discount: 0,
-    dppAmount: 51800,
-    taxName: 'PB1',
-    taxRatePct: 10,
-    taxInclusive: false,
-    taxAmount: 5180,
-    total: 56980,
-    paymentMethod: 'qris',
-    amountPaid: 56980,
-    change: 0,
-    status: 'completed',
-    createdAt: isoMinutesAgo(48),
-    synced: true,
-  },
-];
+function createSeedTransactions(prefix: string): Transaction[] {
+  return [
+    {
+      id: 'tx_seed_1',
+      orderNo: `${prefix}-SEED-001`,
+      shiftId,
+      channel: 'offline',
+      tableOrQueue: 'Meja 02',
+      cashierName: 'Raka',
+      staffId: 'staff_raka',
+      staffName: 'Raka',
+      commissionRatePct: 2,
+      commissionAmount: 1208,
+      visitorCount: 2,
+      items: [
+        {
+          itemId: 'item_eskop_susu',
+          name: 'Es Kopi Susu Lab',
+          category: 'eskop',
+          station: 'bar',
+          stock_type: 'recipe',
+          qty: 2,
+          original_price_snapshot: 18000,
+          promo_discount_pct: 10,
+          promo_label: 'KOPI10',
+          sell_price_snapshot: 16200,
+          hpp_snapshot: 9425,
+          modifiers: { size: 'Reg', ice: 'Normal', sugar: 'Less' },
+          raw_deducted: 2,
+          recipe_snapshot: [
+            { ingredientId: 'ing_coffee', qty: 18 },
+            { ingredientId: 'ing_milk', qty: 120 },
+            { ingredientId: 'ing_aren', qty: 25 },
+            { ingredientId: 'ing_ice', qty: 130 },
+            { ingredientId: 'ing_cup', qty: 1 },
+          ],
+        },
+        {
+          itemId: 'item_food_ayam',
+          name: 'Nasi Ayam Crispy',
+          category: 'food',
+          station: 'kitchen',
+          stock_type: 'recipe',
+          qty: 1,
+          original_price_snapshot: 28000,
+          sell_price_snapshot: 28000,
+          hpp_snapshot: 9940,
+          modifiers: { note: 'Sambal pisah' },
+          raw_deducted: 1,
+          recipe_snapshot: [
+            { ingredientId: 'ing_chicken', qty: 130 },
+            { ingredientId: 'ing_rice', qty: 150 },
+          ],
+        },
+      ],
+      subtotal: 60400,
+      discount: 0,
+      dppAmount: 60400,
+      taxName: 'PB1',
+      taxRatePct: 10,
+      taxInclusive: false,
+      taxAmount: 6040,
+      total: 66440,
+      paymentMethod: 'cash',
+      amountPaid: 100000,
+      change: 33560,
+      status: 'completed',
+      createdAt: isoMinutesAgo(95),
+      synced: true,
+    },
+    {
+      id: 'tx_seed_2',
+      orderNo: `${prefix}-SEED-002`,
+      shiftId,
+      channel: 'grabfood',
+      tableOrQueue: 'GF-882',
+      cashierName: 'Raka',
+      staffId: 'staff_dinda',
+      staffName: 'Dinda',
+      commissionRatePct: 3,
+      commissionAmount: 1554,
+      visitorCount: 1,
+      items: [
+        {
+          itemId: 'item_ice_matcha',
+          name: 'Matcha Latte Ice',
+          category: 'ice',
+          station: 'bar',
+          stock_type: 'recipe',
+          qty: 1,
+          original_price_snapshot: 29000,
+          sell_price_snapshot: 29000,
+          hpp_snapshot: 8475,
+          modifiers: { size: 'Reg', ice: 'Less', sugar: 'Less' },
+          raw_deducted: 1,
+          recipe_snapshot: [
+            { ingredientId: 'ing_matcha', qty: 10 },
+            { ingredientId: 'ing_milk', qty: 140 },
+            { ingredientId: 'ing_aren', qty: 15 },
+            { ingredientId: 'ing_ice', qty: 130 },
+            { ingredientId: 'ing_cup', qty: 1 },
+          ],
+        },
+        {
+          itemId: 'item_food_croissant',
+          name: 'Croissant Butter',
+          category: 'food',
+          station: 'kitchen',
+          stock_type: 'finished',
+          qty: 1,
+          original_price_snapshot: 22800,
+          sell_price_snapshot: 22800,
+          hpp_snapshot: 8800,
+          modifiers: { note: 'Hangatkan' },
+        },
+      ],
+      subtotal: 51800,
+      discount: 0,
+      dppAmount: 51800,
+      taxName: 'PB1',
+      taxRatePct: 10,
+      taxInclusive: false,
+      taxAmount: 5180,
+      total: 56980,
+      paymentMethod: 'qris',
+      amountPaid: 56980,
+      change: 0,
+      status: 'completed',
+      createdAt: isoMinutesAgo(48),
+      synced: true,
+    },
+  ];
+}
 
 export function normalizeLoadedState(saved: AppState): AppState {
   const defaultWidth = saved.settings?.defaultPaperWidth || '58mm';
@@ -840,7 +853,12 @@ export function normalizeLoadedState(saved: AppState): AppState {
       needsReview:
         typeof sh.needsReview === 'boolean'
           ? sh.needsReview
-          : Boolean(sh.status === 'closed' && (sh.cashDiff || 0) !== 0 && !sh.diffApprovedByOwner && !sh.reviewedAt),
+          : Boolean(
+              sh.status === 'closed' &&
+                (sh.cashDiff || 0) !== 0 &&
+                !sh.diffApprovedByOwner &&
+                !sh.reviewedAt
+            ),
       reviewStatus:
         sh.reviewStatus ||
         (sh.status === 'closed'
@@ -893,21 +911,21 @@ export function normalizeLoadedState(saved: AppState): AppState {
           paperWidth: defaultWidth,
           method: 'rawbt',
           connected: true,
-          connectionLabel: 'Printer Kasir · Bluetooth RawBT',
+          connectionLabel: 'Printer Kasir · Bluetooth / RawBT',
         },
         kitchen: {
           enabled: true,
           paperWidth: defaultWidth,
           method: 'rawbt',
           connected: true,
-          connectionLabel: 'Printer Dapur · Bluetooth RawBT',
+          connectionLabel: 'Printer Dapur · Bluetooth / RawBT',
         },
         bar: {
           enabled: true,
           paperWidth: defaultWidth,
           method: 'rawbt',
           connected: true,
-          connectionLabel: 'Printer Bar · Bluetooth RawBT',
+          connectionLabel: 'Printer Bar · Bluetooth / RawBT',
         },
       },
     },
@@ -915,6 +933,10 @@ export function normalizeLoadedState(saved: AppState): AppState {
 }
 
 export function createInitialState(): AppState {
+  const kasirInMode = isKasirInDefaultBrand();
+  const brandName = kasirInMode ? 'Kasir-In' : 'Take It Lab';
+  const orderPrefix = kasirInMode ? 'KI' : 'TIL';
+
   return {
     categories: defaultCategories,
     ingredients: seedIngredients.map((i) => ({
@@ -969,7 +991,7 @@ export function createInitialState(): AppState {
         createdBy: 'Raka',
       },
     ],
-    transactions: seedTransactions,
+    transactions: createSeedTransactions(orderPrefix),
     cashMovements: [
       {
         id: 'cm_seed_1',
@@ -1016,11 +1038,13 @@ export function createInitialState(): AppState {
       },
     ],
     settings: {
-      tenantId: 'take-it-lab-main',
-      outletName: 'Take It Lab',
+      tenantId: kasirInMode ? 'kasir-in-main' : 'take-it-lab-main',
+      outletName: brandName,
       outletAddress: 'Jl. Kemang Timur No. 18, Jakarta',
       outletPhone: '0812-0000-4820',
-      receiptFooter: 'Terima kasih telah berkunjung ke Take It Lab.',
+      receiptFooter: kasirInMode
+        ? 'Terima kasih telah berkunjung.'
+        : 'Terima kasih telah berkunjung ke Take It Lab.',
       defaultPaperWidth: '58mm',
       cashierName: 'Raka',
       costMethod: 'latest',
@@ -1040,21 +1064,21 @@ export function createInitialState(): AppState {
           paperWidth: '58mm',
           method: 'rawbt',
           connected: true,
-          connectionLabel: 'Printer Kasir · Bluetooth RawBT',
+          connectionLabel: 'Printer Kasir · Bluetooth / RawBT',
         },
         kitchen: {
           enabled: true,
           paperWidth: '58mm',
           method: 'rawbt',
           connected: true,
-          connectionLabel: 'Printer Dapur · Bluetooth RawBT',
+          connectionLabel: 'Printer Dapur · Bluetooth / RawBT',
         },
         bar: {
           enabled: true,
           paperWidth: '58mm',
           method: 'rawbt',
           connected: true,
-          connectionLabel: 'Printer Bar · Bluetooth RawBT',
+          connectionLabel: 'Printer Bar · Bluetooth / RawBT',
         },
       },
     },
