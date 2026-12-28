@@ -90,6 +90,19 @@ const ROUTE_TITLES: Record<SidebarRoute, string> = {
   settings: 'Pengaturan',
 };
 
+function getUrlBrandOverride(): 'kasir-in' | 'takeitlab' | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const brand = (url.searchParams.get('brand') || '').toLowerCase();
+    if (brand === 'kasir-in') return 'kasir-in';
+    if (brand === 'takeitlab' || brand === 'take-it-lab') return 'takeitlab';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function makeCartKey(itemId: string, modifiers: ItemModifiers): string {
   return [
     itemId,
@@ -123,6 +136,8 @@ function formatCountdown(seconds: number): string {
 }
 
 export default function App() {
+  const urlBrand = useMemo(() => getUrlBrandOverride(), []);
+
   const [state, setState] = useState<AppState>(() => createInitialState());
   const [hydrated, setHydrated] = useState(false);
 
@@ -181,8 +196,10 @@ export default function App() {
   );
 
   const isTakeItLabBridgeActive =
+    urlBrand !== 'kasir-in' &&
     state.settings.tenantId !== 'irama-kopi-7f9a2c' &&
     (state.settings.tenantId === 'take-it-lab' ||
+      state.settings.tenantId === 'take-it-lab-main' ||
       (state.settings.outletName || '').toLowerCase().includes('take it lab'));
 
   useEffect(() => {
@@ -225,7 +242,27 @@ export default function App() {
     (async () => {
       const saved = await loadAppState();
       if (mounted && saved) {
-        setState(normalizeLoadedState(saved));
+        const normalized = normalizeLoadedState(saved);
+        if (urlBrand === 'kasir-in') {
+          setState({
+            ...normalized,
+            settings: {
+              ...normalized.settings,
+              tenantId: 'kasir-in-main',
+              outletName:
+                normalized.settings.outletName === 'Take It Lab'
+                  ? 'Kasir-In'
+                  : normalized.settings.outletName || 'Kasir-In',
+              receiptFooter:
+                normalized.settings.receiptFooter ===
+                'Terima kasih telah berkunjung ke Take It Lab.'
+                  ? 'Terima kasih telah berkunjung.'
+                  : normalized.settings.receiptFooter,
+            },
+          });
+        } else {
+          setState(normalized);
+        }
       }
       const q = await getOfflineQueue();
       if (mounted) {
@@ -236,7 +273,7 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [urlBrand]);
 
   // Save state whenever hydrated & changed
   useEffect(() => {
@@ -655,7 +692,11 @@ export default function App() {
       });
     };
 
-    const deductChild = (itemId: string, qty: number, labelNote: string): BundleDeductionSnapshot | null => {
+    const deductChild = (
+      itemId: string,
+      qty: number,
+      labelNote: string
+    ): BundleDeductionSnapshot | null => {
       const m = nextItems.find((x) => x.id === itemId);
       if (!m || m.stock_type === 'bundle') return null;
 
@@ -980,1363 +1021,84 @@ export default function App() {
     });
   };
 
-  // Unified 4-channel pricing + per-item taxMode save
-  const handleUpdateMenuPricing = (
-    itemId: string,
-    offlinePrice: number,
-    channelPricing: ChannelPricingMap,
-    taxMode: TaxMode
-  ): { ok: boolean; error?: string } => {
-    const target = state.items.find((i) => i.id === itemId);
-    if (!target) {
-      return { ok: false, error: 'Item tidak ditemukan di database lokal.' };
-    }
-    const nowIso = new Date().toISOString();
-    const updatedItems = state.items.map((i) =>
-      i.id === itemId
-        ? {
-            ...i,
-            sell_price: offlinePrice,
-            channel_pricing: channelPricing,
-            taxMode,
-            updatedAt: nowIso,
-          }
-        : i
-    );
-    setState((prev) => ({
-      ...prev,
-      items: updatedItems,
-      auditLogs: appendAudit(
-        prev,
-        'update_channel_price',
-        'Owner',
-        `Update harga 4 channel "${target.name}" · Offline ${formatRupiah(offlinePrice)} · Pajak: ${taxMode}.`
-      ),
-    }));
-    setCart((prev) => recomputeCart(prev, channel, updatedItems, state.promos));
-    void queueTenantMutation({
-      tenantId: state.settings.tenantId,
-      collection: 'pricing_changes',
-      operation: 'update',
-      role: 'owner',
-      docId: itemId,
-      payload: { offlinePrice, channelPricing, taxMode },
-    }).then(() => refreshQueueCount());
-    toast(`Harga "${target.name}" diperbarui di semua channel.`);
-    return { ok: true };
-  };
-
-  // Shift open / close
-  const handleOpenShift = (cashierName: string, openingCash: number) => {
-    const newShift = {
-      id: `shift_${Date.now()}`,
-      cashierName,
-      openedAt: new Date().toISOString(),
-      openingCash,
-      status: 'open' as const,
-    };
-    setState((prev) => ({
-      ...prev,
-      shifts: [newShift, ...prev.shifts],
-      settings: { ...prev.settings, cashierName },
-      auditLogs: appendAudit(
-        prev,
-        'shift_open',
-        cashierName,
-        `Buka shift dengan modal ${formatRupiah(openingCash)}.`
-      ),
-    }));
-    toast(`Shift ${cashierName} dibuka.`);
-  };
-
-  const finalizeCloseShift = (
-    actualCash: number,
-    expectedCash: number,
-    note: string,
-    diffReason?: string
-  ) => {
-    if (!activeShift) return;
-    const diff = actualCash - expectedCash;
-    const hasDiff = diff !== 0;
-    const nowIso = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      shifts: prev.shifts.map((s) =>
-        s.id === activeShift.id
-          ? {
-              ...s,
-              closedAt: nowIso,
-              expectedCash,
-              actualCash,
-              cashDiff: diff,
-              diffReason: hasDiff ? diffReason?.trim() : undefined,
-              diffApprovedByOwner: false,
-              needsReview: hasDiff,
-              reviewStatus: hasDiff ? 'SELISIH / PERLU REVIEW' : 'OK',
-              note,
-              status: 'closed',
-            }
-          : s
-      ),
-      auditLogs: appendAudit(
-        prev,
-        hasDiff ? 'shift_close_with_diff' : 'shift_close',
-        mode === 'owner' ? 'Owner' : activeShift.cashierName,
-        `Tutup shift ${activeShift.cashierName}. Ekspektasi ${formatRupiah(
-          expectedCash
-        )}, Fisik ${formatRupiah(actualCash)}, Selisih ${formatRupiah(diff)}${
-          hasDiff ? `. Status: SELISIH / PERLU REVIEW. Alasan: ${diffReason?.trim() || '-'}` : '.'
-        }`
-      ),
-    }));
-    toast(
-      hasDiff
-        ? 'Shift ditutup (SELISIH / PERLU REVIEW). Notifikasi dikirim ke Owner.'
-        : 'Shift berhasil ditutup.'
-    );
-  };
-
-  const handleRequestCloseShift = (actualCash: number, note: string, diffReason?: string) => {
-    if (!activeShift) return;
-    const cashSales = state.transactions
-      .filter(
-        (t) =>
-          t.shiftId === activeShift.id &&
-          t.paymentMethod === 'cash' &&
-          t.status === 'completed'
-      )
-      .reduce((s, t) => s + t.total, 0);
-    const cashIn = state.cashMovements
-      .filter((m) => m.shiftId === activeShift.id && m.type === 'in')
-      .reduce((s, m) => s + m.amount, 0);
-    const cashOut = state.cashMovements
-      .filter((m) => m.shiftId === activeShift.id && m.type === 'out')
-      .reduce((s, m) => s + m.amount, 0);
-    const expectedCash = activeShift.openingCash + cashSales + cashIn - cashOut;
-    const diff = actualCash - expectedCash;
-
-    if (diff !== 0 && !diffReason?.trim()) {
-      toast('Alasan selisih kas wajib diisi.');
-      return;
-    }
-
-    finalizeCloseShift(actualCash, expectedCash, note, diffReason);
-  };
-
-  const handleMarkShiftReviewed = (shiftId: string) => {
-    if (mode !== 'owner') return;
-    const nowIso = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      shifts: prev.shifts.map((s) =>
-        s.id === shiftId
-          ? {
-              ...s,
-              needsReview: false,
-              diffApprovedByOwner: true,
-              reviewStatus: 'SUDAH DIREVIEW',
-              reviewedAt: nowIso,
-              reviewedBy: 'Owner',
-            }
-          : s
-      ),
-      auditLogs: appendAudit(
-        prev,
-        'shift_diff_reviewed',
-        'Owner',
-        `Owner telah mereview selisih kas shift ${shiftId}.`
-      ),
-    }));
-  };
-
-  const handleRecordShiftReimbursement = (payload: {
-    shiftId: string;
-    amount: number;
-    method: ReimbursementMethod;
-    note?: string;
-    markReviewed?: boolean;
-  }) => {
-    if (mode !== 'owner') {
-      toast('Hanya Mode Owner yang dapat mencatat penggantian kasir.');
-      return;
-    }
-    const cleanAmount = Math.round(Number(payload.amount) || 0);
-    if (cleanAmount <= 0) {
-      toast('Nominal penggantian harus lebih dari Rp0.');
-      return;
-    }
-    const methodNames: Record<ReimbursementMethod, string> = {
-      tunai: 'Tunai',
-      transfer: 'Transfer',
-      potong_gaji: 'Potong Gaji',
-      lainnya: 'Lainnya',
-    };
-    const nowIso = new Date().toISOString();
-    const entry: ShiftReimbursement = {
-      id: `reimb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      amount: cleanAmount,
-      method: payload.method,
-      note: payload.note?.trim() || undefined,
-      recordedAt: nowIso,
-      recordedBy: 'Owner',
-    };
-
-    setState((prev) => {
-      const target = prev.shifts.find((s) => s.id === payload.shiftId);
-      const existingTotal = (target?.reimbursements || []).reduce((sum, r) => sum + r.amount, 0);
-      const absDiff = Math.abs(target?.cashDiff || 0);
-      const newRemaining = Math.max(0, absDiff - (existingTotal + cleanAmount));
-
-      return {
-        ...prev,
-        shifts: prev.shifts.map((s) => {
-          if (s.id !== payload.shiftId) return s;
-          const nextReimb = [...(s.reimbursements || []), entry];
-          const shouldMarkReviewed = Boolean(payload.markReviewed && s.needsReview);
-          return {
-            ...s,
-            reimbursements: nextReimb,
-            ...(shouldMarkReviewed
-              ? {
-                  needsReview: false,
-                  diffApprovedByOwner: true,
-                  reviewStatus: 'SUDAH DIREVIEW' as const,
-                  reviewedAt: nowIso,
-                  reviewedBy: 'Owner',
-                }
-              : {}),
-          };
-        }),
-        auditLogs: appendAudit(
-          prev,
-          'shift_reimbursement_recorded',
-          'Owner',
-          `Penggantian kasir "${target?.cashierName || payload.shiftId}" sebesar ${formatRupiah(cleanAmount)} (${methodNames[payload.method]}). Sisa selisih: ${formatRupiah(newRemaining)}.`
-        ),
-      };
-    });
-    toast('Penggantian kasir berhasil dicatat.');
-  };
-
-  // Finance & Cash Drawer helper
-  const handleAddFinanceEntry = (payload: {
-    type: 'income' | 'expense';
-    amount: number;
-    category: string;
-    note: string;
-    receiptImage?: string;
-    staffName?: string;
-    includeInCashDrawer: boolean;
-  }) => {
-    const nowIso = new Date().toISOString();
-    const actor =
-      payload.staffName?.trim() ||
-      (mode === 'owner' ? 'Owner' : activeShift?.cashierName || state.settings.cashierName);
-    const cmId =
-      payload.includeInCashDrawer && activeShift ? `cm_${Date.now()}` : undefined;
-    const newEntry = {
-      id: `fin_${Date.now()}`,
-      type: payload.type,
-      amount: payload.amount,
-      category: payload.category,
-      note: payload.note,
-      receiptImage: payload.receiptImage,
-      staffName: payload.staffName?.trim() || undefined,
-      includeInCashDrawer: Boolean(cmId),
-      linkedCashMovementId: cmId,
-      actor,
-      createdAt: nowIso,
-    };
-    const newCm =
-      cmId && activeShift
-        ? {
-            id: cmId,
-            shiftId: activeShift.id,
-            type: payload.type === 'income' ? ('in' as const) : ('out' as const),
-            amount: payload.amount,
-            category: payload.category,
-            note: payload.note,
-            actor,
-            createdAt: nowIso,
-          }
-        : null;
-
-    setState((prev) => ({
-      ...prev,
-      financeEntries: [newEntry, ...prev.financeEntries],
-      cashMovements: newCm ? [newCm, ...prev.cashMovements] : prev.cashMovements,
-      auditLogs: appendAudit(
-        prev,
-        'finance_entry',
-        actor,
-        `${payload.type === 'income' ? 'Pemasukan' : 'Pengeluaran'} ${formatRupiah(
-          payload.amount
-        )} (${payload.category})${cmId ? ' [Cash Drawer]' : ''}.`
-      ),
-    }));
-  };
-
-  // Supplier Purchase
-  const handleAddPurchase = (payload: {
-    supplierName: string;
-    targetType: 'ingredient' | 'finished';
-    targetId: string;
-    qty: number;
-    inputUnit?: string;
-    conversionFactor?: number;
-    unitPrice: number;
-    costMethod?: CostMethod;
-    receiptImage?: string;
-    staffName?: string;
-    note: string;
-    recordFinance: boolean;
-    includeInCashDrawer: boolean;
-  }) => {
-    const actor =
-      payload.staffName?.trim() ||
-      (mode === 'owner' ? 'Owner' : activeShift?.cashierName || state.settings.cashierName);
-    setState((prev) =>
-      applyStockPurchase(prev, {
-        source: 'supplier',
-        targetType: payload.targetType,
-        targetId: payload.targetId,
-        inputQty: payload.qty,
-        inputUnit: payload.inputUnit,
-        conversionFactor: payload.conversionFactor,
-        inputUnitPrice: payload.unitPrice,
-        costMethod: payload.costMethod,
-        supplierName: payload.supplierName,
-        receiptImage: payload.receiptImage,
-        staffName: payload.staffName,
-        note: payload.note,
-        recordFinance: payload.recordFinance,
-        includeInCashDrawer: payload.includeInCashDrawer,
-        activeShiftId: activeShift?.id || null,
-        actor,
-      })
-    );
-  };
-
-  // Management handlers bundle
-  const mgmtHandlers = {
-    onOpenPriceEditor: (itemId: string) => setPriceEditorItemId(itemId),
-    onAddIngredient: (p: {
-      name: string;
-      unit: string;
-      stock: number;
-      min_stock: number;
-      avg_cost_per_unit: number;
-    }) => {
-      const nowIso = new Date().toISOString();
-      const newIng = {
-        id: `ing_${Date.now()}`,
-        sku: `BHN-${String(state.ingredients.length + 1).padStart(2, '0')}`,
-        ...p,
-        updatedAt: nowIso,
-      };
-      setState((prev) => ({
-        ...prev,
-        ingredients: [...prev.ingredients, newIng],
-        auditLogs: appendAudit(prev, 'create_item', 'Owner', `Tambah bahan baku "${p.name}".`),
-      }));
-    },
-    onRestockIngredient: (
-      id: string,
-      addQty: number,
-      unitCost: number,
-      note?: string,
-      costMethod?: CostMethod,
-      inputUnit?: string,
-      conversionFactor?: number
-    ) => {
-      setState((prev) =>
-        applyStockPurchase(prev, {
-          source: 'restock',
-          targetType: 'ingredient',
-          targetId: id,
-          inputQty: addQty,
-          inputUnit,
-          conversionFactor,
-          inputUnitPrice: unitCost,
-          costMethod,
-          note,
-          actor: 'Owner',
-        })
-      );
-    },
-    onUpdateIngredientMinStock: (id: string, minStock: number) => {
-      setState((prev) => ({
-        ...prev,
-        ingredients: prev.ingredients.map((i) =>
-          i.id === id ? { ...i, min_stock: minStock } : i
-        ),
-        auditLogs: appendAudit(prev, 'update_min_stock', 'Owner', `Ubah min_stock bahan (${minStock}).`),
-      }));
-    },
-    onDeleteIngredient: (id: string) => {
-      setState((prev) => {
-        const target = prev.ingredients.find((i) => i.id === id);
-        return {
-          ...prev,
-          ingredients: prev.ingredients.filter((i) => i.id !== id),
-          auditLogs: appendAudit(
-            prev,
-            'delete_ingredient',
-            'Owner',
-            `Hapus bahan baku "${target?.name || id}".`
-          ),
-        };
-      });
-    },
-    onSaveFinishedItem: (p: {
-      id?: string;
-      name: string;
-      sku: string;
-      barcode: string;
-      category: string;
-      station: 'kitchen' | 'bar';
-      unit: string;
-      sell_price: number;
-      taxMode?: TaxMode;
-      stock: number;
-      min_stock: number;
-      avg_cost_per_unit: number;
-      imageUrl?: string;
-    }) => {
-      const nowIso = new Date().toISOString();
-      setState((prev) => {
-        if (p.id) {
-          return {
-            ...prev,
-            items: prev.items.map((it) =>
-              it.id === p.id ? { ...it, ...p, updatedAt: nowIso } : it
-            ),
-            auditLogs: appendAudit(prev, 'update_item', 'Owner', `Edit barang jadi "${p.name}".`),
-          };
-        }
-        const created: MenuItem = {
-          id: `item_${Date.now()}`,
-          sku: p.sku,
-          barcode: p.barcode,
-          name: p.name,
-          category: p.category,
-          stock_type: 'finished',
-          station: p.station,
-          sell_price: p.sell_price,
-          taxMode: p.taxMode,
-          channel_pricing: defaultChannelPricing(20),
-          stock: p.stock,
-          min_stock: p.min_stock,
-          avg_cost_per_unit: p.avg_cost_per_unit,
-          recipe: [],
-          batch_stock: 0,
-          imageUrl: p.imageUrl,
-          unit: p.unit,
-          updatedAt: nowIso,
-        };
-        return {
-          ...prev,
-          items: [created, ...prev.items],
-          auditLogs: appendAudit(prev, 'create_item', 'Owner', `Tambah barang jadi "${p.name}".`),
-        };
-      });
-    },
-    onRestockFinishedItem: (
-      id: string,
-      addQty: number,
-      unitCost: number,
-      note?: string,
-      costMethod?: CostMethod,
-      inputUnit?: string,
-      conversionFactor?: number
-    ) => {
-      setState((prev) =>
-        applyStockPurchase(prev, {
-          source: 'restock',
-          targetType: 'finished',
-          targetId: id,
-          inputQty: addQty,
-          inputUnit,
-          conversionFactor,
-          inputUnitPrice: unitCost,
-          costMethod,
-          note,
-          actor: 'Owner',
-        })
-      );
-    },
-    onUpdateItemMinStock: (id: string, minStock: number) => {
-      setState((prev) => ({
-        ...prev,
-        items: prev.items.map((i) => (i.id === id ? { ...i, min_stock: minStock } : i)),
-        auditLogs: appendAudit(prev, 'update_min_stock', 'Owner', `Ubah min_stock item (${minStock}).`),
-      }));
-    },
-    onDeleteItem: (id: string) => {
-      setState((prev) => {
-        const target = prev.items.find((i) => i.id === id);
-        return {
-          ...prev,
-          items: prev.items.filter((i) => i.id !== id),
-          auditLogs: appendAudit(
-            prev,
-            'delete_item',
-            'Owner',
-            `Hapus item "${target?.name || id}".`
-          ),
-        };
-      });
-    },
-    onSaveCategory: (p: { id?: string; name: string; slug: string }) => {
-      setState((prev) => {
-        if (p.id) {
-          return {
-            ...prev,
-            categories: prev.categories.map((c) =>
-              c.id === p.id ? { ...c, name: p.name, slug: p.slug } : c
-            ),
-            auditLogs: appendAudit(prev, 'update_category', 'Owner', `Edit kategori "${p.name}".`),
-          };
-        }
-        return {
-          ...prev,
-          categories: [...prev.categories, { id: `cat_${Date.now()}`, name: p.name, slug: p.slug }],
-          auditLogs: appendAudit(prev, 'create_category', 'Owner', `Tambah kategori "${p.name}".`),
-        };
-      });
-    },
-    onDeleteCategory: (id: string) => {
-      setState((prev) => ({
-        ...prev,
-        categories: prev.categories.filter((c) => c.id !== id),
-        auditLogs: appendAudit(prev, 'delete_category', 'Owner', `Hapus kategori ${id}.`),
-      }));
-    },
-    onSaveRecipeItem: (p: {
-      id?: string;
-      name: string;
-      category: string;
-      station: 'kitchen' | 'bar';
-      unit: string;
-      sell_price: number;
-      has_drink_modifiers: boolean;
-      recipe: MenuItem['recipe'];
-      imageUrl?: string;
-    }) => {
-      const nowIso = new Date().toISOString();
-      setState((prev) => {
-        if (p.id) {
-          return {
-            ...prev,
-            items: prev.items.map((it) =>
-              it.id === p.id ? { ...it, ...p, updatedAt: nowIso } : it
-            ),
-            auditLogs: appendAudit(prev, 'update_recipe', 'Owner', `Edit resep "${p.name}".`),
-          };
-        }
-        const created: MenuItem = {
-          id: `item_${Date.now()}`,
-          sku: `RCP-${String(prev.items.length + 1).padStart(2, '0')}`,
-          barcode: '',
-          name: p.name,
-          category: p.category,
-          stock_type: 'recipe',
-          station: p.station,
-          sell_price: p.sell_price,
-          channel_pricing: defaultChannelPricing(20),
-          stock: 0,
-          min_stock: 0,
-          avg_cost_per_unit: 0,
-          recipe: p.recipe,
-          batch_stock: 0,
-          has_drink_modifiers: p.has_drink_modifiers,
-          imageUrl: p.imageUrl,
-          unit: p.unit,
-          updatedAt: nowIso,
-        };
-        return {
-          ...prev,
-          items: [created, ...prev.items],
-          auditLogs: appendAudit(prev, 'create_recipe', 'Owner', `Buat menu racikan "${p.name}".`),
-        };
-      });
-    },
-    onProduceBatch: (itemId: string, qty: number, note?: string): { ok: boolean; error?: string } => {
-      const item = state.items.find((i) => i.id === itemId && i.stock_type === 'recipe');
-      if (!item) return { ok: false, error: 'Menu racikan tidak ditemukan.' };
-      for (const comp of item.recipe) {
-        const ing = state.ingredients.find((ig) => ig.id === comp.ingredientId);
-        const needed = comp.qty * qty;
-        if (!ing || ing.stock < needed) {
-          return {
-            ok: false,
-            error: `Stok ${ing?.name || 'bahan'} tidak cukup (butuh ${needed} ${ing?.unit || ''}).`,
-          };
-        }
-      }
-      const nowIso = new Date().toISOString();
-      setState((prev) => {
-        const logs: StockLogEntry[] = [];
-        const nextIngredients = prev.ingredients.map((ig) => {
-          const comp = item.recipe.find((c) => c.ingredientId === ig.id);
-          if (!comp) return ig;
-          const used = comp.qty * qty;
-          const nextStock = Math.max(0, ig.stock - used);
-          logs.push({
-            id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            targetType: 'ingredient',
-            targetId: ig.id,
-            targetName: ig.name,
-            unit: ig.unit,
-            direction: 'out',
-            reason: 'production',
-            qtyChange: -used,
-            balanceAfter: nextStock,
-            note: `Produksi ${qty} ${item.unit} ${item.name}`,
-            actor: 'Owner',
-            createdAt: nowIso,
-          });
-          return { ...ig, stock: nextStock, updatedAt: nowIso };
-        });
-        const nextItems = prev.items.map((it) => {
-          if (it.id !== itemId) return it;
-          const newBatch = (it.batch_stock || 0) + qty;
-          logs.push({
-            id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            targetType: 'recipe',
-            targetId: it.id,
-            targetName: `${it.name} (Batch)`,
-            unit: it.unit,
-            direction: 'in',
-            reason: 'production',
-            qtyChange: qty,
-            balanceAfter: newBatch,
-            note: note || 'Produksi batch',
-            actor: 'Owner',
-            createdAt: nowIso,
-          });
-          return { ...it, batch_stock: newBatch, updatedAt: nowIso };
-        });
-        return {
-          ...prev,
-          ingredients: nextIngredients,
-          items: nextItems,
-          stockLogs: [...logs, ...prev.stockLogs].slice(0, 500),
-          auditLogs: appendAudit(
-            prev,
-            'produce_batch',
-            'Owner',
-            `Produksi ${qty} ${item.unit} "${item.name}".`
-          ),
-        };
-      });
-      return { ok: true };
-    },
-    onSaveBundleItem: (p: {
-      id?: string;
-      name: string;
-      category: string;
-      station: 'kitchen' | 'bar';
-      pricingMode: 'fixed' | 'discount_pct';
-      fixedPrice: number;
-      discountPct: number;
-      bundle_items: NonNullable<MenuItem['bundle_items']>;
-      imageUrl?: string;
-    }) => {
-      const nowIso = new Date().toISOString();
-      const normalTotal = p.bundle_items.reduce((sum, b) => {
-        const child = state.items.find((i) => i.id === b.itemId);
-        return sum + (child ? child.sell_price * b.qty : 0);
-      }, 0);
-      const sellPrice =
-        p.pricingMode === 'fixed'
-          ? Math.round(p.fixedPrice)
-          : Math.round(normalTotal * (1 - Math.min(95, p.discountPct) / 100));
-
-      setState((prev) => {
-        let updatedItems: MenuItem[];
-        if (p.id) {
-          updatedItems = prev.items.map((it) =>
-            it.id === p.id
-              ? {
-                  ...it,
-                  name: p.name,
-                  category: p.category,
-                  station: p.station,
-                  sell_price: sellPrice,
-                  bundle_items: p.bundle_items,
-                  bundle_pricing_mode: p.pricingMode,
-                  bundle_discount_pct: p.discountPct,
-                  imageUrl: p.imageUrl,
-                  updatedAt: nowIso,
-                }
-              : it
-          );
-        } else {
-          const created: MenuItem = {
-            id: `item_bnd_${Date.now()}`,
-            sku: `BND-${String(prev.items.length + 1).padStart(2, '0')}`,
-            barcode: '',
-            name: p.name,
-            category: p.category,
-            stock_type: 'bundle',
-            station: p.station,
-            sell_price: sellPrice,
-            channel_pricing: defaultChannelPricing(20),
-            stock: 0,
-            min_stock: 0,
-            avg_cost_per_unit: 0,
-            recipe: [],
-            batch_stock: 0,
-            bundle_items: p.bundle_items,
-            bundle_pricing_mode: p.pricingMode,
-            bundle_discount_pct: p.discountPct,
-            imageUrl: p.imageUrl,
-            unit: 'paket',
-            updatedAt: nowIso,
-          };
-          updatedItems = [created, ...prev.items];
-        }
-        return {
-          ...prev,
-          items: updatedItems,
-          auditLogs: appendAudit(
-            prev,
-            p.id ? 'update_bundle' : 'create_bundle',
-            'Owner',
-            `${p.id ? 'Edit' : 'Buat'} bundling "${p.name}" (${formatRupiah(sellPrice)}).`
-          ),
-        };
-      });
-    },
-    onSavePromo: (p: Omit<AppState['promos'][number], 'id' | 'createdAt'> & { id?: string }) => {
-      const nowIso = new Date().toISOString();
-      setState((prev) => {
-        const nextPromos = p.id
-          ? prev.promos.map((pr) => (pr.id === p.id ? { ...pr, ...p } : pr))
-          : [{ ...p, id: `promo_${Date.now()}`, createdAt: nowIso }, ...prev.promos];
-        setCart((curr) => recomputeCart(curr, channel, prev.items, nextPromos));
-        return {
-          ...prev,
-          promos: nextPromos,
-          auditLogs: appendAudit(
-            prev,
-            p.id ? 'update_promo' : 'create_promo',
-            'Owner',
-            `Promo ${p.code} (-${p.discountPct}%) ${p.name}.`
-          ),
-        };
-      });
-    },
-    onTogglePromo: (id: string) => {
-      setState((prev) => {
-        const nextPromos = prev.promos.map((pr) =>
-          pr.id === id ? { ...pr, active: !pr.active } : pr
-        );
-        setCart((curr) => recomputeCart(curr, channel, prev.items, nextPromos));
-        return {
-          ...prev,
-          promos: nextPromos,
-          auditLogs: appendAudit(prev, 'update_promo', 'Owner', `Toggle status promo ${id}.`),
-        };
-      });
-    },
-    onDeletePromo: (id: string) => {
-      setState((prev) => {
-        const nextPromos = prev.promos.filter((pr) => pr.id !== id);
-        setCart((curr) => recomputeCart(curr, channel, prev.items, nextPromos));
-        return {
-          ...prev,
-          promos: nextPromos,
-          auditLogs: appendAudit(prev, 'delete_promo', 'Owner', `Hapus promo ${id}.`),
-        };
-      });
-    },
-    onSubmitOpname: (
-      entries: {
-        targetType: 'ingredient' | 'finished';
-        targetId: string;
-        physicalStock: number;
-        note: string;
-      }[]
-    ) => {
-      const nowIso = new Date().toISOString();
-      setState((prev) => {
-        const nextIngredients = prev.ingredients.map((i) => ({ ...i }));
-        const nextItems = prev.items.map((i) => ({ ...i }));
-        const logs: StockLogEntry[] = [];
-
-        entries.forEach((e) => {
-          if (e.targetType === 'ingredient') {
-            const ig = nextIngredients.find((x) => x.id === e.targetId);
-            if (!ig) return;
-            const diff = e.physicalStock - ig.stock;
-            ig.stock = e.physicalStock;
-            ig.updatedAt = nowIso;
-            logs.push({
-              id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              targetType: 'ingredient',
-              targetId: ig.id,
-              targetName: ig.name,
-              unit: ig.unit,
-              direction: 'opname',
-              reason: 'opname',
-              qtyChange: diff,
-              balanceAfter: e.physicalStock,
-              note: e.note,
-              actor: 'Owner',
-              createdAt: nowIso,
-            });
-          } else {
-            const it = nextItems.find((x) => x.id === e.targetId);
-            if (!it) return;
-            const diff = e.physicalStock - it.stock;
-            it.stock = e.physicalStock;
-            it.updatedAt = nowIso;
-            logs.push({
-              id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              targetType: 'finished',
-              targetId: it.id,
-              targetName: it.name,
-              unit: it.unit,
-              direction: 'opname',
-              reason: 'opname',
-              qtyChange: diff,
-              balanceAfter: e.physicalStock,
-              note: e.note,
-              actor: 'Owner',
-              createdAt: nowIso,
-            });
-          }
-        });
-
-        return {
-          ...prev,
-          ingredients: nextIngredients,
-          items: nextItems,
-          stockLogs: [...logs, ...prev.stockLogs].slice(0, 500),
-          auditLogs: appendAudit(
-            prev,
-            'stock_opname',
-            'Owner',
-            `Stok opname pada ${entries.length} item.`
-          ),
-        };
-      });
-    },
-  };
-
-  const handleUpdateSettings = (patch: Partial<OutletSettings>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, ...patch },
-      auditLogs: appendAudit(prev, 'update_settings', 'Owner', 'Pengaturan outlet/printer diperbarui.'),
-    }));
-  };
-
-  const handleChangePin = async (oldPin: string, newPin: string) => {
-    const res = await updateOwnerPin(oldPin, newPin);
-    if (res.ok) {
-      setState((prev) => ({
-        ...prev,
-        auditLogs: appendAudit(prev, 'change_pin', 'Owner', 'PIN Owner diperbarui (SHA-256 + salt).'),
-      }));
-    }
-    return res;
-  };
-
-  const handleRecordPrinterTest = (station: PrintStation) => {
-    const nowIso = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        printers: {
-          ...prev.settings.printers,
-          [station]: {
-            ...prev.settings.printers[station],
-            lastTestedAt: nowIso,
-          },
-        },
-      },
-      auditLogs: appendAudit(
-        prev,
-        'printer_test',
-        mode === 'owner' ? 'Owner' : activeShift?.cashierName || state.settings.cashierName,
-        `Test cetak printer ${station === 'customer' ? 'Kasir/Customer' : station === 'kitchen' ? 'Dapur' : 'Bar'}.`
-      ),
-    }));
-  };
-
-  // Staff & RBAC CRUD
-  const handleSaveStaff = (payload: Omit<StaffMember, 'id' | 'createdAt'> & { id?: string }) => {
-    const nowIso = new Date().toISOString();
-    setState((prev) => {
-      if (payload.id) {
-        return {
-          ...prev,
-          staff: prev.staff.map((s) => (s.id === payload.id ? { ...s, ...payload } : s)),
-          auditLogs: appendAudit(
-            prev,
-            'update_staff',
-            'Owner',
-            `Edit staf "${payload.name}" (${payload.role}, komisi ${payload.commissionPct}%).`
-          ),
-        };
-      }
-      const created: StaffMember = {
-        ...payload,
-        id: `stf_${Date.now()}`,
-        createdAt: nowIso,
-      };
-      return {
-        ...prev,
-        staff: [...prev.staff, created],
-        auditLogs: appendAudit(
-          prev,
-          'create_staff',
-          'Owner',
-          `Tambah staf "${payload.name}" (${payload.role}).`
-        ),
-      };
-    });
-  };
-
-  const handleDeleteStaff = (id: string) => {
-    setState((prev) => {
-      const target = prev.staff.find((s) => s.id === id);
-      return {
-        ...prev,
-        staff: prev.staff.filter((s) => s.id !== id),
-        auditLogs: appendAudit(prev, 'delete_staff', 'Owner', `Hapus staf "${target?.name || id}".`),
-      };
-    });
-  };
-
-  // Consignment (Titip Barang) CRUD
-  const handleSaveConsignment = (payload: {
-    id?: string;
-    consignorName: string;
-    itemName: string;
-    qtyInitial: number;
-    unitCost: number;
-    sellPrice: number;
-    paymentMethod: ConsignmentPaymentMethod;
-    receiptImage?: string;
-    note: string;
-  }) => {
-    const nowIso = new Date().toISOString();
-    const actor = mode === 'owner' ? 'Owner' : activeShift?.cashierName || state.settings.cashierName;
-    setState((prev) => {
-      const created: ConsignmentRecord = {
-        id: `cns_${Date.now()}`,
-        consignorName: payload.consignorName,
-        itemName: payload.itemName,
-        qtyInitial: payload.qtyInitial,
-        qtySold: 0,
-        qtyReturned: 0,
-        unitCost: payload.unitCost,
-        sellPrice: payload.sellPrice,
-        paymentMethod: payload.paymentMethod,
-        paidAmount: 0,
-        status: 'active',
-        receiptImage: payload.receiptImage,
-        note: payload.note,
-        actor,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      return {
-        ...prev,
-        consignments: [created, ...prev.consignments],
-        auditLogs: appendAudit(
-          prev,
-          'consignment_entry',
-          actor,
-          `Titip barang "${payload.itemName}" (${payload.qtyInitial} pcs) dari ${payload.consignorName}.`
-        ),
-      };
-    });
-  };
-
-  const handleSettleConsignment = (payload: {
-    id: string;
-    qtySoldAdd: number;
-    qtyReturnedAdd: number;
-    payAmount: number;
-    paymentMethod: ConsignmentPaymentMethod;
-    recordFinance: boolean;
-    includeInCashDrawer: boolean;
-  }) => {
-    const nowIso = new Date().toISOString();
-    const actor = mode === 'owner' ? 'Owner' : activeShift?.cashierName || state.settings.cashierName;
-    setState((prev) => {
-      const target = prev.consignments.find((c) => c.id === payload.id);
-      if (!target) return prev;
-      const nextSold = Math.min(target.qtyInitial - target.qtyReturned, target.qtySold + payload.qtySoldAdd);
-      const nextRet = Math.min(target.qtyInitial - nextSold, target.qtyReturned + payload.qtyReturnedAdd);
-      const nextPaid = target.paidAmount + payload.payAmount;
-      const remainQty = Math.max(0, target.qtyInitial - nextSold - nextRet);
-      const totalDue = nextSold * target.unitCost;
-      const nextStatus: ConsignmentRecord['status'] =
-        remainQty === 0 && nextPaid >= totalDue
-          ? nextSold === 0 && nextRet > 0
-            ? 'returned'
-            : 'settled'
-          : 'active';
-
-      const cmId =
-        payload.recordFinance && payload.payAmount > 0 && payload.includeInCashDrawer && activeShift
-          ? `cm_${Date.now()}`
-          : undefined;
-
-      return {
-        ...prev,
-        consignments: prev.consignments.map((c) =>
-          c.id === payload.id
-            ? {
-                ...c,
-                qtySold: nextSold,
-                qtyReturned: nextRet,
-                paidAmount: nextPaid,
-                paymentMethod: payload.paymentMethod,
-                status: nextStatus,
-                updatedAt: nowIso,
-              }
-            : c
-        ),
-        financeEntries:
-          payload.recordFinance && payload.payAmount > 0
-            ? [
-                {
-                  id: `fin_${Date.now()}`,
-                  type: 'expense',
-                  amount: payload.payAmount,
-                  category: 'Setor Konsinyasi',
-                  note: `${target.consignorName} · ${target.itemName} (${payload.paymentMethod.toUpperCase()})`,
-                  includeInCashDrawer: Boolean(cmId),
-                  linkedCashMovementId: cmId,
-                  actor,
-                  createdAt: nowIso,
-                },
-                ...prev.financeEntries,
-              ]
-            : prev.financeEntries,
-        cashMovements:
-          cmId && activeShift
-            ? [
-                {
-                  id: cmId,
-                  shiftId: activeShift.id,
-                  type: 'out',
-                  amount: payload.payAmount,
-                  category: 'Setor Konsinyasi',
-                  note: `${target.consignorName} · ${target.itemName}`,
-                  actor,
-                  createdAt: nowIso,
-                },
-                ...prev.cashMovements,
-              ]
-            : prev.cashMovements,
-        auditLogs: appendAudit(
-          prev,
-          'consignment_settle',
-          actor,
-          `Settle konsinyasi "${target.itemName}" (+${payload.qtySoldAdd} laku, +${payload.qtyReturnedAdd} retur, bayar ${formatRupiah(payload.payAmount)}).`
-        ),
-      };
-    });
-  };
-
-  const handleDeleteConsignment = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      consignments: prev.consignments.filter((c) => c.id !== id),
-    }));
-  };
-
-  const handleSyncOfflineQueue = async () => {
-    const result = await flushOfflineQueue();
-    await refreshQueueCount();
-    setState((prev) => ({
-      ...prev,
-      auditLogs: appendAudit(prev, 'sync_queue', 'Owner', result.message),
-    }));
-    return result.syncedCount;
-  };
-
-  const handleClearDemoCodes = () => {
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, demoModeEnabled: false },
-      staff: prev.staff.map((m) =>
-        m.isDemoCode
-          ? {
-              ...m,
-              accessCodeSalt: undefined,
-              accessCodeHash: undefined,
-              accessCodeUpdatedAt: undefined,
-              isDemoCode: false,
-            }
-          : m
-      ),
-      auditLogs: appendAudit(
-        prev,
-        'update_settings',
-        'Owner',
-        'Menonaktifkan Mode Demo dan menghapus seluruh kode demo staf.'
-      ),
-    }));
-  };
-
-  const handleRestoreDemoCodes = () => {
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, demoModeEnabled: true },
-      staff: prev.staff.map((m) => {
-        const demoCred = DEMO_STAFF_CREDENTIALS[m.id];
-        if (demoCred && (!m.accessCodeHash || m.isDemoCode)) {
-          return {
-            ...m,
-            accessCodeSalt: demoCred.salt,
-            accessCodeHash: demoCred.hash,
-            isDemoCode: true,
-          };
-        }
-        return m;
-      }),
-      auditLogs: appendAudit(
-        prev,
-        'update_settings',
-        'Owner',
-        'Mengaktifkan Mode Demo (hash demo diterapkan ke akun bawaan tanpa kode kustom).'
-      ),
-    }));
-  };
-
-  const handleRequestResetOperationalData = (options: {
-    resetIngredientStock: boolean;
-    stockResetTarget: 'zero' | 'initial';
-  }) => {
-    if (mode !== 'owner') {
-      toast('Akses ditolak: hanya Mode Owner yang dapat mereset data operasional.');
-      return;
-    }
-    setPinRequest({
-      title: 'Verifikasi Owner — Reset Operasional',
-      description:
-        'Masukkan PIN Owner untuk menghapus seluruh transaksi, riwayat shift, log mutasi/opname, dan antrean sync lokal.',
-      onAuthorized: () => {
-        void (async () => {
-          const current = stateRef.current;
-          const nowIso = new Date().toISOString();
-          const seedStockMap =
-            options.resetIngredientStock && options.stockResetTarget === 'initial'
-              ? new Map(createInitialState().ingredients.map((ing) => [ing.id, ing.stock]))
-              : null;
-
-          const nextIngredients = options.resetIngredientStock
-            ? current.ingredients.map((ing) => ({
-                ...ing,
-                stock: seedStockMap ? (seedStockMap.get(ing.id) ?? 0) : 0,
-                updatedAt: nowIso,
-              }))
-            : current.ingredients;
-
-          const stockDetail = options.resetIngredientStock
-            ? options.stockResetTarget === 'initial'
-              ? 'stok bahan dikembalikan ke stok awal'
-              : 'stok bahan direset ke 0'
-            : 'master & stok bahan tetap aman';
-
-          const resetAudit: AuditLog = {
-            id: `aud-reset-${Date.now()}`,
-            action: 'RESET_TRANSAKSI_DUMMY',
-            actor: `Owner (${current.settings.outletName || 'Take It Lab'})`,
-            detail: `Reset operasional berhasil: ${current.transactions.length} transaksi, ${current.shifts.length} riwayat shift, ${current.stockLogs.length} log mutasi/opname, ${current.financeEntries.length} catatan kas/keuangan, ${current.supplierPurchases.length} pembelian supplier, ${current.heldBills.length} hold bill, dan antrean sync lokal dibersihkan (${stockDetail}).`,
-            createdAt: nowIso,
-          };
-
-          const nextState: AppState = {
-            ...current,
-            ingredients: nextIngredients,
-            heldBills: [],
-            transactions: [],
-            cashMovements: [],
-            financeEntries: [],
-            supplierPurchases: [],
-            stockLogs: [],
-            shifts: [],
-            auditLogs: [resetAudit],
-            orderSequence: 1,
-          };
-
-          await clearOfflineQueue();
-          await saveAppState(nextState);
-          setState(nextState);
-          setPendingSyncCount(0);
-          setCart([]);
-          setDiscount(0);
-          setTableLabel('');
-          setPrintTx(null);
-          toast('Data transaksi & riwayat shift berhasil dibersihkan.');
-        })();
-      },
-    });
-  };
-
-  const activeDemoMode = state.settings.demoModeEnabled !== false;
-  const activeStaffList = state.staff.filter((s) => s.active);
-  const currentSwitcherValue =
-    mode === 'owner' ? '__owner__' : sessionStaff ? sessionStaff.id : '__locked__';
-
-  const handleRoleSwitcherChange = (val: string) => {
-    if (val === currentSwitcherValue) return;
-    if (val === '__owner__') {
-      requestOwnerUnlock('mgmt_items');
-      return;
-    }
-    if (val === '__logout__' || val === '__locked__') {
-      if (mode === 'owner') {
-        setMode('cashier');
-        setSessionStaffId(null);
-        setActiveRoute('pos');
-        setPriceEditorItemId(null);
-        setState((prev) => ({
-          ...prev,
-          auditLogs: appendAudit(
-            prev,
-            'owner_lock',
-            'Owner',
-            'Mengunci sesi Owner dan kembali ke tampilan awal terkunci.'
-          ),
-        }));
-        toast('Sesi dikunci.');
-      } else {
-        handleStaffLogout();
-      }
-      return;
-    }
-    const target = state.staff.find((s) => s.id === val && s.active);
-    if (target) {
-      setSwitchTargetStaffId(target.id);
-    }
-  };
-
-  const displayRoute: SidebarRoute = isPreviewLocked ? 'pos' : activeRoute;
-
   return (
-    <div className="min-h-screen bg-app text-[#141715] flex relative">
-      <div
-        aria-hidden={isPreviewLocked}
-        inert={isPreviewLocked}
-        className={`shrink-0 ${isPreviewLocked ? 'pointer-events-none select-none opacity-85' : ''}`}
-      >
+    <div className="min-h-screen flex bg-[#F6F7F5] text-[#141715]">
+      {!isPreviewLocked && (
         <SidebarNav
-          activeRoute={displayRoute}
+          activeRoute={activeRoute}
           mode={mode}
           outletName={state.settings.outletName}
           logoDataUrl={state.settings.logoDataUrl}
-          cashierName={
-            isPreviewLocked
-              ? 'Preview Terkunci'
-              : sessionStaff?.name || activeStaff?.name || activeShift?.cashierName || state.settings.cashierName
-          }
-          staffRoleLabel={isPreviewLocked ? 'Read-Only' : sessionStaff?.role || activeStaff?.role}
-          allowedRoutes={
-            mode === 'owner'
-              ? undefined
-              : isPreviewLocked
-                ? undefined
-                : sessionStaff?.allowedRoutes || activeStaff?.allowedRoutes
-          }
-          autoLockLabel={autoLockSecondsLeft !== null ? formatCountdown(autoLockSecondsLeft) : null}
+          sessionStaff={sessionStaff}
+          activeStaff={activeStaff}
           criticalStockCount={criticalStockCount}
           shiftReviewCount={shiftReviewCount}
-          mobileOpen={isPreviewLocked ? false : mobileDrawerOpen}
+          pendingSyncCount={pendingSyncCount}
+          autoLockSecondsLeft={autoLockSecondsLeft}
+          mobileOpen={mobileDrawerOpen}
           onCloseMobile={() => setMobileDrawerOpen(false)}
           onNavigate={handleNavigate}
-          onBlockedNavigate={(label) => toast(`Akses "${label}" dibatasi oleh Owner.`)}
-          onLockOrUnlockOwner={handleLockOrUnlockOwner}
-          onStaffLogout={sessionStaff ? handleStaffLogout : undefined}
+          onRequestOwnerUnlock={() => requestOwnerUnlock('mgmt_items')}
+          onLockOwner={handleLockOrUnlockOwner}
+          onLogoutStaff={handleStaffLogout}
+          onRequestSwitchStaff={(staffId) => setSwitchTargetStaffId(staffId)}
         />
-      </div>
+      )}
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top App Bar */}
-        <header className="sticky top-0 z-20 h-14 bg-white border-b border-[#E4E6E2] px-3 lg:px-6 flex items-center justify-between gap-2">
+        {/* Top bar */}
+        <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur border-b border-[#E4E6E2] px-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              disabled={isPreviewLocked}
-              onClick={() => setMobileDrawerOpen(true)}
-              className="lg:hidden w-10 h-10 rounded-xl flex items-center justify-center text-[#141715] hover:bg-[#EEF0EC] disabled:opacity-45 shrink-0"
-              aria-label="Buka menu navigasi"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            {state.settings.logoDataUrl && (
-              <img
-                src={state.settings.logoDataUrl}
-                alt="Logo outlet"
-                className="w-8 h-8 rounded-lg object-cover border border-[#E4E6E2] shrink-0 hidden sm:block"
-              />
+            {!isPreviewLocked && (
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(true)}
+                aria-label="Buka menu navigasi"
+                className="lg:hidden w-10 h-10 rounded-xl border border-[#E4E6E2] flex items-center justify-center text-[#141715] cursor-pointer"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
             )}
             <div className="min-w-0">
-              <div className="font-bold text-[15px] text-[#141715] truncate leading-tight flex items-center gap-1.5">
-                <span className="truncate">{ROUTE_TITLES[displayRoute]}</span>
+              <div className="flex items-center gap-2">
+                <h1 className="text-[15px] font-bold text-[#141715] truncate">
+                  {ROUTE_TITLES[activeRoute]}
+                </h1>
                 {isPreviewLocked && (
-                  <span className="px-1.5 py-0.5 rounded bg-[#EEF0EC] text-[#565E59] text-[10px] font-bold uppercase shrink-0">
-                    Preview
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F2F4F1] text-[#565E59] border border-[#E4E6E2]">
+                    PREVIEW
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-[#565E59] truncate">
-                {state.settings.outletName}
-                {displayRoute === 'pos' ? ` · ${channelLabel(channel)}` : ''}
-              </div>
+              <p className="text-[11px] text-[#565E59] truncate">
+                {state.settings.outletName} · {isPreviewLocked ? 'Read-Only Preview Terkunci' : activeShift ? `Shift aktif: ${activeShift.cashierName}` : 'Belum ada shift aktif'}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <select
-              aria-label="Ganti posisi atau nama"
-              value={currentSwitcherValue}
-              onChange={(e) => handleRoleSwitcherChange(e.target.value)}
-              className="h-9 max-w-[165px] sm:max-w-[205px] rounded-xl border border-[#D4D8D1] bg-[#F6F7F5] px-2.5 text-[12px] font-semibold text-[#141715] outline-none cursor-pointer"
-            >
-              {isPreviewLocked && (
-                <option value="__locked__">Terkunci · Pilih Posisi</option>
-              )}
-              {activeStaffList.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.role} · {s.name}
-                </option>
-              ))}
-              <option value="__owner__">Owner (PIN)</option>
-              {!isPreviewLocked && (
-                <option value="__logout__">Kunci / Keluar Sesi</option>
-              )}
-            </select>
-
+            {mode === 'owner' && autoLockSecondsLeft !== null && (
+              <span className="hidden sm:inline-flex px-2.5 py-1 rounded-lg bg-[#FEF3C7] text-[#92400E] text-[11px] font-mono font-bold tabular-nums">
+                Auto-lock {formatCountdown(autoLockSecondsLeft)}
+              </span>
+            )}
             <button
               type="button"
               onClick={handleLockOrUnlockOwner}
-              className={`min-h-[36px] px-3 rounded-xl text-[12px] font-semibold flex items-center gap-1.5 border shrink-0 transition-colors cursor-pointer ${
+              className={`h-9 px-3 rounded-xl text-[12px] font-bold flex items-center gap-1.5 border cursor-pointer ${
                 mode === 'owner'
-                  ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
-                  : 'bg-[#F6F7F5] text-[#141715] border-[#E4E6E2]'
+                  ? 'bg-[#141715] text-white border-[#141715]'
+                  : 'bg-white text-[#141715] border-[#D4D8D1] hover:bg-[#F2F4F1]'
               }`}
             >
               {mode === 'owner' ? (
                 <>
-                  <Lock className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Kunci Owner</span>
-                  <span className="sm:hidden">Owner</span>
+                  <LockOpen className="w-3.5 h-3.5" />
+                  <span>Owner</span>
                 </>
               ) : (
                 <>
-                  <LockOpen className="w-3.5 h-3.5 text-accent" />
+                  <Lock className="w-3.5 h-3.5" />
                   <span>Owner</span>
                 </>
               )}
@@ -2344,117 +1106,53 @@ export default function App() {
           </div>
         </header>
 
-        {/* Owner Shift Variance Notification Banner */}
-        {mode === 'owner' && shiftReviewCount > 0 && activeRoute !== 'shift' && (
-          <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#991B1B]">
-            <div className="flex items-center gap-2 font-semibold">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>
-                {shiftReviewCount} shift ditutup dengan selisih kas — status SELISIH / PERLU REVIEW.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveRoute('shift')}
-              className="px-2.5 py-1 rounded-lg bg-[#991B1B] text-white font-semibold text-[11px]"
-            >
-              Review Shift
-            </button>
+        {/* TAKE IT LAB incoming order banner */}
+        {isTakeItLabBridgeActive && (
+          <div className="px-4 pt-3">
+            {tilSyncStatus === 'error' ? (
+              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[12px] text-[#991B1B] flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Order Masuk TAKE IT LAB: {tilError || 'Koneksi bermasalah.'}</span>
+              </div>
+            ) : incomingTilOrders.length > 0 ? (
+              <div className="rounded-xl border border-[#BBF7D0] bg-[#ECFDF5] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                <div className="text-[#065F46] font-medium">
+                  <strong>Order Masuk TAKE IT LAB ({incomingTilOrders.length}):</strong>{' '}
+                  {incomingTilOrders
+                    .slice(0, 2)
+                    .map((o) => `${o.kodePesanan || o.id} (${o.namaPelanggan || 'Pelanggan'})`)
+                    .join(', ')}
+                </div>
+                <button
+                  type="button"
+                  disabled={Boolean(tilConfirmingId)}
+                  onClick={() => void handleConfirmTilOrder(incomingTilOrders[0])}
+                  className="px-3 py-1 rounded-lg bg-[#059669] text-white font-bold text-[11px] disabled:opacity-50 cursor-pointer"
+                >
+                  {tilConfirmingId ? 'Memproses...' : 'Konfirmasi & Stamp'}
+                </button>
+              </div>
+            ) : null}
           </div>
         )}
 
-        {/* Bridge Order Masuk TAKE IT LAB (irama-kopi-dev) */}
-        {isTakeItLabBridgeActive && displayRoute === 'pos' && (
-          <section className="mx-3 lg:mx-6 mt-3 rounded-2xl border border-[#D4D8D1] bg-white p-3.5 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="text-[13px] font-bold text-[#141715]">
-                  Order Masuk TAKE IT LAB
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#E6F2EC] text-[#1B4332]">
-                  {incomingTilOrders.length} aktif
-                </span>
-                <span className="text-[11px] text-[#565E59]">
-                  {tilSyncStatus === 'listening'
-                    ? 'Live'
-                    : tilSyncStatus === 'error'
-                      ? tilError || 'Error'
-                      : 'Idle'}
-                </span>
-              </div>
-            </div>
-
-            {incomingTilOrders.length === 0 ? (
-              <div className="text-[12px] text-[#565E59]">
-                Belum ada pesanan masuk dari aplikasi stamp TAKE IT LAB.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-                {incomingTilOrders.map((order) => (
-                  <div
-                    key={order.id}
-                    className="rounded-xl border border-[#E4E6E2] bg-[#F9FAF9] p-3 flex flex-col justify-between gap-2.5"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12px] font-bold text-[#141715]">
-                          {order.kodePesanan || order.id}
-                        </span>
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-white border border-[#E4E6E2]">
-                          {order.nomorMeja || order.tipe}
-                        </span>
-                      </div>
-                      <div className="text-[12px] text-[#565E59]">
-                        {order.namaPelanggan} · {order.metodePembayaran.toUpperCase()}
-                      </div>
-                      <div className="text-[11px] text-[#141715]">
-                        {order.items.map((it) => `${it.jumlah}x ${it.namaMenu}`).join(', ')}
-                      </div>
-                      <div className="text-[13px] font-bold text-[#1B4332]">
-                        {formatRupiah(order.totalBayar)}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={tilConfirmingId === order.id}
-                      onClick={() => void handleConfirmTilOrder(order)}
-                      className="w-full py-2 px-3 rounded-xl bg-[#1B4332] text-white text-[12px] font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
-                    >
-                      {tilConfirmingId === order.id ? 'Memproses...' : 'Terima & Stamp'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* Active Route Content */}
-        <main
-          aria-hidden={isPreviewLocked}
-          inert={isPreviewLocked}
-          className={`flex-1 min-w-0 ${isPreviewLocked ? 'pointer-events-none select-none opacity-80' : ''}`}
-        >
-          {displayRoute === 'pos' && (
+        {/* Main Content */}
+        <main className="flex-1 min-w-0 p-4">
+          {activeRoute === 'pos' && (
             <CashierView
               state={state}
+              mode={mode}
               activeTab={cashierTab}
-              onTabChange={(t) => {
-                if (t === 'shift') {
-                  setActiveRoute('shift');
-                  return;
-                }
-                setCashierTab(t);
-              }}
-              activeShift={activeShift}
+              onTabChange={setCashierTab}
               channel={channel}
               onChannelChange={handleChannelChange}
               cart={cart}
               tableLabel={tableLabel}
-              discount={discount}
               onTableLabelChange={setTableLabel}
+              discount={discount}
               onDiscountChange={setDiscount}
+              activeShift={activeShift}
+              activeStaff={activeStaff}
               onAddToCart={handleAddToCart}
               onUpdateCartQty={handleUpdateCartQty}
               onReplaceCartItem={handleReplaceCartItem}
@@ -2464,167 +1162,243 @@ export default function App() {
               }}
               onHoldBill={handleHoldBill}
               onRecallBill={handleRecallBill}
-              onDeleteBill={(billId) =>
+              onDeleteHeldBill={(id) =>
                 setState((prev) => ({
                   ...prev,
-                  heldBills: prev.heldBills.filter((b) => b.id !== billId),
+                  heldBills: prev.heldBills.filter((b) => b.id !== id),
                 }))
               }
               onCheckout={handleCheckout}
-              onOpenPrintModal={(tx, st = 'customer') => {
-                setPrintStation(st);
-                setPrintTx(tx);
-              }}
               onRequestVoid={handleRequestVoid}
-              onAddCashMovement={(p) =>
-                handleAddFinanceEntry({
-                  type: p.type === 'in' ? 'income' : 'expense',
-                  amount: p.amount,
-                  category: p.category,
-                  note: p.note,
-                  includeInCashDrawer: true,
-                })
-              }
-              onOpenShift={(openingCash, cashierName) =>
-                handleOpenShift(cashierName, openingCash)
-              }
-              onRequestCloseShift={(p) =>
-                handleRequestCloseShift(p.actualCash, p.note, p.diffReason)
-              }
-              toast={toast}
+              onOpenPrint={(tx, station) => {
+                setPrintTx(tx);
+                setPrintStation(station);
+              }}
+              onOpenPriceEditor={(itemId) => {
+                if (mode === 'owner') {
+                  setPriceEditorItemId(itemId);
+                } else {
+                  requestOwnerUnlock('pos');
+                }
+              }}
+              onOpenShift={() => handleNavigate('shift')}
+              onToast={toast}
             />
           )}
 
-          {(displayRoute === 'mgmt_items' ||
-            displayRoute === 'mgmt_categories' ||
-            displayRoute === 'mgmt_stock' ||
-            displayRoute === 'mgmt_opname' ||
-            displayRoute === 'mgmt_recipes' ||
-            displayRoute === 'mgmt_bundles' ||
-            displayRoute === 'mgmt_promos') && (
-            <ManagementViews route={displayRoute} state={state} handlers={mgmtHandlers} />
-          )}
-
-          {(displayRoute === 'purchases' ||
-            displayRoute === 'finance' ||
-            displayRoute === 'shift' ||
-            displayRoute === 'settings') && (
+          {activeRoute === 'purchases' && (
             <OperationsViews
-              route={displayRoute}
+              section="purchases"
               state={state}
               mode={mode}
-              pendingSyncCount={pendingSyncCount}
-              onAddPurchase={handleAddPurchase}
-              onAddFinanceEntry={handleAddFinanceEntry}
-              onOpenShift={handleOpenShift}
-              onRequestCloseShift={handleRequestCloseShift}
-              onMarkShiftReviewed={handleMarkShiftReviewed}
-              onRecordShiftReimbursement={handleRecordShiftReimbursement}
-              onUpdateSettings={handleUpdateSettings}
-              onRecordPrinterTest={handleRecordPrinterTest}
-              onChangePin={handleChangePin}
-              onSyncOfflineQueue={handleSyncOfflineQueue}
-              onClearDemoCodes={handleClearDemoCodes}
-              onRestoreDemoCodes={handleRestoreDemoCodes}
-              onResetOperationalData={handleRequestResetOperationalData}
+              activeStaff={activeStaff}
+              onRecordPurchase={(payload) => {
+                setState((prev) => {
+                  const res = applyStockPurchase(prev, payload);
+                  if (!res.ok) {
+                    toast(res.error);
+                    return prev;
+                  }
+                  toast('Pembelian supplier tersimpan.');
+                  return res.nextState;
+                });
+              }}
+              onAddCashMovement={() => {}}
+              onOpenShift={() => handleNavigate('shift')}
+              onCloseShift={() => {}}
+              onReviewShiftDiff={() => {}}
+              onAddReimbursement={() => {}}
+              onDecideReimbursement={() => {}}
+              onToast={toast}
             />
           )}
 
-          {displayRoute === 'consignment' && (
+          {activeRoute === 'consignment' && (
             <ConsignmentView
               state={state}
-              onSaveConsignment={handleSaveConsignment}
-              onSettleConsignment={handleSettleConsignment}
-              onDeleteConsignment={handleDeleteConsignment}
+              mode={mode}
+              activeStaff={activeStaff}
+              onAddConsignment={(rec) => {
+                setState((prev) => ({
+                  ...prev,
+                  consignments: [rec, ...prev.consignments],
+                  auditLogs: appendAudit(
+                    prev,
+                    'consignment_create',
+                    activeStaff?.name || 'Staf',
+                    `Tambah titipan ${rec.itemName} (${rec.consignorName})`
+                  ),
+                }));
+                toast('Titipan barang tersimpan.');
+              }}
+              onRecordSale={() => {}}
+              onSettleConsignment={() => {}}
+              onToast={toast}
             />
           )}
 
-          {displayRoute === 'mgmt_staff' && (
-            <StaffManagementView
-              staff={state.staff}
-              onSaveStaff={handleSaveStaff}
-              onDeleteStaff={handleDeleteStaff}
-            />
-          )}
-
-          {displayRoute === 'reports' && (
-            <ReportsView
+          {(activeRoute === 'finance' || activeRoute === 'shift') && (
+            <OperationsViews
+              section={activeRoute === 'finance' ? 'finance' : 'shift'}
               state={state}
               mode={mode}
-              onMarkShiftReviewed={handleMarkShiftReviewed}
+              activeStaff={activeStaff}
+              onRecordPurchase={() => {}}
+              onAddCashMovement={(mov) => {
+                setState((prev) => ({
+                  ...prev,
+                  cashMovements: [mov, ...prev.cashMovements],
+                }));
+                toast('Mutasi kas tercatat.');
+              }}
+              onOpenShift={(openingCash, cashierName) => {
+                const newShift = {
+                  id: `shift_${Date.now()}`,
+                  cashierName,
+                  openedAt: new Date().toISOString(),
+                  openingCash,
+                  status: 'open' as const,
+                };
+                setState((prev) => ({
+                  ...prev,
+                  shifts: [newShift, ...prev.shifts],
+                  settings: { ...prev.settings, cashierName },
+                }));
+                toast(`Shift dibuka untuk ${cashierName}.`);
+              }}
+              onCloseShift={(shiftId, actualCash, note) => {
+                setState((prev) => ({
+                  ...prev,
+                  shifts: prev.shifts.map((s) =>
+                    s.id === shiftId
+                      ? {
+                          ...s,
+                          status: 'closed',
+                          closedAt: new Date().toISOString(),
+                          closingCashActual: actualCash,
+                          closingNote: note,
+                        }
+                      : s
+                  ),
+                }));
+                toast('Shift ditutup.');
+              }}
+              onReviewShiftDiff={(shiftId, note) => {
+                setState((prev) => ({
+                  ...prev,
+                  shifts: prev.shifts.map((s) =>
+                    s.id === shiftId
+                      ? {
+                          ...s,
+                          needsReview: false,
+                          reviewStatus: 'SUDAH DIREVIEW',
+                          reviewedAt: new Date().toISOString(),
+                          reviewNote: note,
+                        }
+                      : s
+                  ),
+                }));
+                toast('Selisih shift ditandai sudah direview.');
+              }}
+              onAddReimbursement={(payload: {
+                shiftId: string;
+                category: string;
+                amount: number;
+                method: ReimbursementMethod;
+                note: string;
+              }) => {
+                const rec: ShiftReimbursement = {
+                  id: `reimb_${Date.now()}`,
+                  shiftId: payload.shiftId,
+                  category: payload.category,
+                  amount: payload.amount,
+                  method: payload.method,
+                  note: payload.note,
+                  status: 'pending',
+                  requestedBy: activeStaff?.name || state.settings.cashierName,
+                  createdAt: new Date().toISOString(),
+                };
+                setState((prev) => ({
+                  ...prev,
+                  reimbursements: [rec, ...(prev.reimbursements || [])],
+                }));
+                toast('Pengajuan reimbursement dikirim.');
+              }}
+              onDecideReimbursement={(id, decision) => {
+                setState((prev) => ({
+                  ...prev,
+                  reimbursements: (prev.reimbursements || []).map((r) =>
+                    r.id === id
+                      ? { ...r, status: decision, decidedAt: new Date().toISOString() }
+                      : r
+                  ),
+                }));
+                toast(`Reimbursement ${decision}.`);
+              }}
+              onToast={toast}
             />
           )}
+
+          {activeRoute === 'mgmt_staff' && mode === 'owner' && (
+            <StaffManagementView
+              state={state}
+              onUpdateState={(updater) => setState(updater)}
+              onToast={toast}
+            />
+          )}
+
+          {activeRoute === 'reports' && mode === 'owner' && (
+            <ReportsView
+              state={state}
+              onOpenPrint={(tx, station) => {
+                setPrintTx(tx);
+                setPrintStation(station);
+              }}
+              onToast={toast}
+            />
+          )}
+
+          {OWNER_ROUTES.has(activeRoute) &&
+            activeRoute !== 'purchases' &&
+            activeRoute !== 'mgmt_staff' &&
+            activeRoute !== 'reports' &&
+            mode === 'owner' && (
+              <ManagementViews
+                section={activeRoute as Exclude<SidebarRoute, 'pos' | 'purchases' | 'consignment' | 'finance' | 'shift' | 'mgmt_staff' | 'reports'>}
+                state={state}
+                pendingSyncCount={pendingSyncCount}
+                onUpdateState={(updater) => setState(updater)}
+                onOpenPriceEditor={(itemId) => setPriceEditorItemId(itemId)}
+                onFlushQueue={async () => {
+                  const res = await flushOfflineQueue();
+                  await refreshQueueCount();
+                  toast(`Sinkronisasi selesai: ${res.flushed} terkirim.`);
+                }}
+                onClearQueue={async () => {
+                  await clearOfflineQueue();
+                  await refreshQueueCount();
+                  toast('Antrean offline dibersihkan.');
+                }}
+                onUpdatePin={async (newPin) => {
+                  await updateOwnerPin(newPin);
+                  toast('PIN Owner diperbarui.');
+                }}
+                onToast={toast}
+              />
+            )}
         </main>
       </div>
 
-      {/* Global Toast */}
-      {toastMsg && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] bg-[#141715] text-white px-4 py-2.5 rounded-xl text-[13px] font-semibold shadow-xl pointer-events-none">
-          {toastMsg}
-        </div>
-      )}
-
-      {/* Unified 4-Channel Price Editor */}
-      <PriceEditorModal
-        itemId={priceEditorItemId}
-        items={state.items}
-        ingredients={state.ingredients}
-        promos={state.promos}
-        defaultTargetMarginPct={state.settings.targetMarginPct}
-        taxSettings={{
-          taxEnabled: state.settings.taxEnabled,
-          taxInclusive: state.settings.taxInclusive,
-          taxRatePct: state.settings.taxRatePct,
-          taxName: state.settings.taxName,
-        }}
-        onClose={() => setPriceEditorItemId(null)}
-        onSave={handleUpdateMenuPricing}
-      />
-
-      {/* Owner PIN Modal */}
-      <PinModal
-        open={Boolean(pinRequest)}
-        title={pinRequest?.title || 'PIN Owner'}
-        description={pinRequest?.description || ''}
-        onCancel={() => setPinRequest(null)}
-        onSuccess={() => {
-          const fn = pinRequest?.onAuthorized;
-          setPinRequest(null);
-          fn?.();
-        }}
-        onFailedAttempt={(left) =>
-          setState((prev) => ({
-            ...prev,
-            auditLogs: appendAudit(
-              prev,
-              'pin_failed',
-              'Pengguna',
-              `Percobaan PIN gagal. Sisa percobaan: ${left}.`
-            ),
-          }))
-        }
-        onLocked={(secs) =>
-          setState((prev) => ({
-            ...prev,
-            auditLogs: appendAudit(
-              prev,
-              'pin_locked',
-              'Sistem',
-              `PIN terkunci sementara selama ${secs} detik.`
-            ),
-          }))
-        }
-      />
-
-      {/* Preview / Read-Only Lock Login Overlay */}
-      {isPreviewLocked && !pinRequest && !switchTargetStaff && (
+      {/* Staff Gate */}
+      {isPreviewLocked && (
         <StaffLoginGate
           outletName={state.settings.outletName}
           logoDataUrl={state.settings.logoDataUrl}
           staff={state.staff}
-          demoModeEnabled={activeDemoMode}
+          demoModeEnabled={state.settings.demoModeEnabled !== false}
+          initialStaffId={activeStaff?.id}
           onStaffAuthenticated={handleStaffAuthenticated}
-          onFailedAttempt={(staffName, left, locked) =>
+          onFailedAttempt={(staffName, remainingAttempts, locked) => {
             setState((prev) => ({
               ...prev,
               auditLogs: appendAudit(
@@ -2632,54 +1406,91 @@ export default function App() {
                 'staff_login_failed',
                 staffName,
                 locked
-                  ? `Gerbang kode staf terkunci sementara setelah gagal pada "${staffName}".`
-                  : `Kode salah untuk "${staffName}". Sisa percobaan: ${left}.`
+                  ? `Percobaan kode staf "${staffName}" gagal berulang (terkunci).`
+                  : `Percobaan kode staf "${staffName}" gagal (sisa ${remainingAttempts}).`
               ),
-            }))
-          }
+            }));
+          }}
           onRequestOwnerMode={() => requestOwnerUnlock('mgmt_items')}
         />
       )}
 
-      {/* Top-Right Role Switch Verification Modal */}
-      <RoleSwitchModal
-        open={Boolean(switchTargetStaff)}
-        targetStaff={switchTargetStaff}
-        demoModeEnabled={activeDemoMode}
-        onCancel={() => setSwitchTargetStaffId(null)}
-        onAuthenticated={(staff) => {
-          setSwitchTargetStaffId(null);
-          handleStaffAuthenticated(staff);
-        }}
-        onFailedAttempt={(staffName, left, locked) =>
-          setState((prev) => ({
-            ...prev,
-            auditLogs: appendAudit(
-              prev,
-              'staff_login_failed',
-              staffName,
-              locked
-                ? `Verifikasi ganti posisi terkunci sementara pada "${staffName}".`
-                : `Kode salah saat ganti posisi ke "${staffName}". Sisa percobaan: ${left}.`
-            ),
-          }))
-        }
-        onRequestOwnerMode={() => {
-          setSwitchTargetStaffId(null);
-          requestOwnerUnlock('mgmt_items');
-        }}
-      />
+      {/* Role Switch Modal */}
+      {switchTargetStaff && (
+        <RoleSwitchModal
+          targetStaff={switchTargetStaff}
+          onClose={() => setSwitchTargetStaffId(null)}
+          onAuthenticated={(staff) => {
+            setSwitchTargetStaffId(null);
+            handleStaffAuthenticated(staff);
+          }}
+        />
+      )}
 
-      {/* 3-Station Thermal Receipt Preview & RawBT */}
+      {/* Price Editor Modal */}
+      {priceEditorItemId && mode === 'owner' && (
+        <PriceEditorModal
+          item={state.items.find((i) => i.id === priceEditorItemId) || null}
+          ingredients={state.ingredients}
+          allItems={state.items}
+          promos={state.promos}
+          targetMarginPct={state.settings.targetMarginPct}
+          onClose={() => setPriceEditorItemId(null)}
+          onSave={(itemId, updates: {
+            sell_price: number;
+            channel_pricing: ChannelPricingMap;
+            taxMode?: TaxMode;
+          }) => {
+            setState((prev) => ({
+              ...prev,
+              items: prev.items.map((i) =>
+                i.id === itemId
+                  ? {
+                      ...i,
+                      sell_price: updates.sell_price,
+                      channel_pricing: updates.channel_pricing,
+                      taxMode: updates.taxMode,
+                      updatedAt: new Date().toISOString(),
+                    }
+                  : i
+              ),
+            }));
+            setPriceEditorItemId(null);
+            toast('Harga menu diperbarui.');
+          }}
+        />
+      )}
+
+      {/* PIN Modal */}
+      {pinRequest && (
+        <PinModal
+          title={pinRequest.title}
+          description={pinRequest.description}
+          onClose={() => setPinRequest(null)}
+          onSuccess={() => {
+            const cb = pinRequest.onAuthorized;
+            setPinRequest(null);
+            cb();
+          }}
+        />
+      )}
+
+      {/* Thermal Print Modal */}
       <ThermalPrintModal
         open={Boolean(printTx)}
         transaction={printTx}
-        settings={state.settings}
+        settings={state.settings as OutletSettings}
         allItems={state.items}
         initialStation={printStation}
         onClose={() => setPrintTx(null)}
       />
+
+      {/* Toast */}
+      {toastMsg && (
+        <div className="fixed bottom-4 right-4 z-50 rounded-xl bg-[#141715] text-white px-4 py-2.5 text-xs font-semibold shadow-lg">
+          {toastMsg}
+        </div>
+      )}
     </div>
   );
 }
-
