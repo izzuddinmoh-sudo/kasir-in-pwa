@@ -73,11 +73,11 @@ jobs:
           if command -v convert >/dev/null 2>&1; then
             convert public/pwa-512x512.png -resize 512x512 til-android/app/src/main/res/drawable/til_logo.png
           elif python3 -c "import PIL" 2>/dev/null; then
-            python3 -c '
-from PIL import Image
-im = Image.open("public/pwa-512x512.png").convert("RGBA").resize((512, 512))
-im.save("til-android/app/src/main/res/drawable/til_logo.png")
-'
+            python3 - <<'PY'
+          from PIL import Image
+          im = Image.open("public/pwa-512x512.png").convert("RGBA").resize((512, 512))
+          im.save("til-android/app/src/main/res/drawable/til_logo.png")
+          PY
           else
             cp public/pwa-512x512.png til-android/app/src/main/res/drawable/til_logo.png
           fi
