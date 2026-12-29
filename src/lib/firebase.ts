@@ -85,6 +85,23 @@ export interface FlushQueueResult {
   lastError?: string;
 }
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((v) => v !== undefined)
+      .map((v) => stripUndefinedDeep(v)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined) continue;
+      out[k] = stripUndefinedDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export function extractFirebaseErrorCode(error: unknown): string | null {
   if (error && typeof error === 'object' && 'code' in error) {
     const code = (error as { code?: unknown }).code;
@@ -139,11 +156,13 @@ export function classifyFirestoreError(
   }
   if (
     code.includes('invalid-argument') &&
-    (msg.includes('exceeds the maximum allowed size') || msg.includes('too large'))
+    (msg.includes('exceeds the maximum allowed size') ||
+      msg.includes('too large') ||
+      msg.includes('unsupported field value'))
   ) {
     return {
       kind: 'payload',
-      message: 'Ukuran data terlalu besar untuk Firestore.',
+      message: 'Format/ukuran data tidak valid untuk Firestore.',
       info,
     };
   }
@@ -206,14 +225,14 @@ export async function queueTenantMutation(
   input: TenantMutationInput
 ): Promise<'synced' | 'queued'> {
   const path = `tenants/${input.tenantId}/${input.collectionName}/${input.docId}`;
-  const normalizedPayload = {
+  const normalizedPayload = stripUndefinedDeep({
     ...input.payload,
     tenantId: input.tenantId,
     updatedAt:
       typeof input.payload.updatedAt === 'string'
         ? input.payload.updatedAt
         : new Date().toISOString(),
-  };
+  });
 
   try {
     await setDoc(
@@ -248,10 +267,14 @@ export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueRes
   for (const entry of pending) {
     const targetTenant = entry.tenantId || tenantId;
     const path = `tenants/${targetTenant}/${entry.collection}/${entry.docId}`;
-    const payloadToWrite = {
+    const payloadToWrite = stripUndefinedDeep({
       ...entry.payload,
       tenantId: targetTenant,
-    };
+      updatedAt:
+        typeof entry.payload?.updatedAt === 'string'
+          ? entry.payload.updatedAt
+          : new Date().toISOString(),
+    });
     try {
       await setDoc(
         doc(db, 'tenants', targetTenant, entry.collection, entry.docId),
