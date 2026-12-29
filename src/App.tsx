@@ -31,6 +31,7 @@ import {
 } from './lib/db';
 import {
   flushOfflineQueue,
+  pullTenantCollection,
   queueTenantMutation,
   subscribeTenantCollection,
 } from './lib/firebase';
@@ -260,11 +261,16 @@ export default function App() {
 
   const syncDoc = useCallback(
     (collectionName: 'items' | 'ingredients' | 'transactions', docId: string, payload: unknown) => {
+      const base = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
       void queueTenantMutation({
         tenantId: effectiveTenantId,
         collectionName,
         docId,
-        payload: payload as Record<string, unknown>,
+        payload: {
+          ...base,
+          tenantId: effectiveTenantId,
+          updatedAt: typeof base.updatedAt === 'string' ? base.updatedAt : new Date().toISOString(),
+        },
       });
     },
     [effectiveTenantId]
@@ -274,33 +280,57 @@ export default function App() {
   useEffect(() => {
     if (!hydrated || !effectiveTenantId) return;
 
+    let active = true;
+
+    const applyRemoteItems = (remoteItems: MenuItem[]) => {
+      if (!active) return;
+      setState((prev) => ({
+        ...prev,
+        items: mergeByUpdatedAt(prev.items, remoteItems),
+      }));
+    };
+
+    const applyRemoteIngredients = (remoteIngredients: AppState['ingredients'][number][]) => {
+      if (!active) return;
+      setState((prev) => ({
+        ...prev,
+        ingredients: mergeByUpdatedAt(prev.ingredients, remoteIngredients),
+      }));
+    };
+
+    void (async () => {
+      try {
+        const [itemsFromServer, ingredientsFromServer] = await Promise.all([
+          pullTenantCollection<MenuItem>(effectiveTenantId, 'items'),
+          pullTenantCollection<AppState['ingredients'][number]>(effectiveTenantId, 'ingredients'),
+        ]);
+        if (itemsFromServer.length > 0) applyRemoteItems(itemsFromServer);
+        if (ingredientsFromServer.length > 0) applyRemoteIngredients(ingredientsFromServer);
+      } catch {
+        // Fallback ke listener onSnapshot
+      }
+    })();
+
     const unsubItems = subscribeTenantCollection<MenuItem>(
       effectiveTenantId,
       'items',
-      (remoteItems) => {
-        setState((prev) => ({
-          ...prev,
-          items: mergeByUpdatedAt(prev.items, remoteItems),
-        }));
-      }
+      applyRemoteItems,
+      (msg) => toast(`Sync barang gagal: ${msg}`)
     );
 
     const unsubIngredients = subscribeTenantCollection<AppState['ingredients'][number]>(
       effectiveTenantId,
       'ingredients',
-      (remoteIngredients) => {
-        setState((prev) => ({
-          ...prev,
-          ingredients: mergeByUpdatedAt(prev.ingredients, remoteIngredients),
-        }));
-      }
+      applyRemoteIngredients,
+      (msg) => toast(`Sync bahan gagal: ${msg}`)
     );
 
     return () => {
+      active = false;
       unsubItems();
       unsubIngredients();
     };
-  }, [hydrated, effectiveTenantId]);
+  }, [hydrated, effectiveTenantId, toast]);
 
   const tilConfig = useMemo(
     () => ({
@@ -556,12 +586,33 @@ export default function App() {
             tenantId,
             collectionName: 'transactions',
             docId: tx.id,
-            payload: tx as unknown as Record<string, unknown>,
+            payload: {
+              ...(tx as unknown as Record<string, unknown>),
+              tenantId,
+            },
           });
         }
       }
 
       const flushRes = await flushOfflineQueue(tenantId);
+
+      // Tarik data terbaru dari server saat sync/refresh paksa
+      try {
+        const [remoteItems, remoteIngredients] = await Promise.all([
+          pullTenantCollection<MenuItem>(tenantId, 'items'),
+          pullTenantCollection<AppState['ingredients'][number]>(tenantId, 'ingredients'),
+        ]);
+        setState((prev) => ({
+          ...prev,
+          items: remoteItems.length > 0 ? mergeByUpdatedAt(prev.items, remoteItems) : prev.items,
+          ingredients:
+            remoteIngredients.length > 0
+              ? mergeByUpdatedAt(prev.ingredients, remoteIngredients)
+              : prev.ingredients,
+        }));
+      } catch {
+        // Abaikan jika gagal pull saat offline
+      }
 
       if (flushRes.remainingCount === 0 && pendingIdb.length > 0) {
         await markQueueSynced(pendingIdb.map((item) => item.id));
@@ -595,7 +646,7 @@ export default function App() {
       if (flushRes.syncedCount > 0) {
         toast(flushRes.message || `Tersinkron ${flushRes.syncedCount} data.`);
       } else if (notifyOnEmpty) {
-        toast(flushRes.message || 'Tidak ada antrean offline.');
+        toast('Data disinkronkan ulang dari server.');
       }
 
       return {
@@ -1194,7 +1245,10 @@ export default function App() {
       tenantId: effectiveTenantId,
       collectionName: 'transactions',
       docId: tx.id,
-      payload: tx as unknown as Record<string, unknown>,
+      payload: {
+        ...(tx as unknown as Record<string, unknown>),
+        tenantId: effectiveTenantId,
+      },
     })
       .then(() => flushOfflineQueue(effectiveTenantId))
       .then(async (res) => {
