@@ -11,9 +11,7 @@ const FALLBACK_QUEUE_KEY = 'takeitlab_fallback_queue_v1';
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openDatabase(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') {
-    return Promise.resolve(null);
-  }
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   if (!dbPromise) {
     dbPromise = new Promise((resolve) => {
       try {
@@ -161,9 +159,7 @@ export async function markQueueSynced(ids: string[]): Promise<void> {
           const getReq = store.get(id);
           getReq.onsuccess = () => {
             const record = getReq.result as OfflineQueueEntry | undefined;
-            if (record) {
-              store.put({ ...record, synced: true });
-            }
+            if (record) store.put({ ...record, synced: true });
           };
         });
         tx.oncomplete = () => resolve();
@@ -174,10 +170,9 @@ export async function markQueueSynced(ids: string[]): Promise<void> {
     });
     return;
   }
-  const updated = loadFallbackQueue().map((item) =>
-    idSet.has(item.id) ? { ...item, synced: true } : item
+  saveFallbackQueue(
+    loadFallbackQueue().map((item) => (idSet.has(item.id) ? { ...item, synced: true } : item))
   );
-  saveFallbackQueue(updated);
 }
 
 export async function clearSyncedQueue(): Promise<void> {
@@ -219,7 +214,7 @@ export async function clearOfflineQueue(): Promise<void> {
   try {
     localStorage.removeItem(FALLBACK_QUEUE_KEY);
   } catch {
-    // ignore storage errors
+    // ignore
   }
 }
 
@@ -236,7 +231,7 @@ function saveFallbackState(state: AppState): void {
   try {
     localStorage.setItem(FALLBACK_STATE_KEY, JSON.stringify(state));
   } catch {
-    // ignore quota errors
+    // ignore
   }
 }
 
@@ -253,6 +248,6 @@ function saveFallbackQueue(queue: OfflineQueueEntry[]): void {
   try {
     localStorage.setItem(FALLBACK_QUEUE_KEY, JSON.stringify(queue));
   } catch {
-    // ignore quota errors
+    // ignore
   }
 }
