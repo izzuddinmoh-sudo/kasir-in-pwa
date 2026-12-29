@@ -202,7 +202,9 @@ export async function testFirestoreConnection(): Promise<{
   }
 }
 
-export async function queueTenantMutation(input: TenantMutationInput): Promise<void> {
+export async function queueTenantMutation(
+  input: TenantMutationInput
+): Promise<'synced' | 'queued'> {
   const path = `tenants/${input.tenantId}/${input.collectionName}/${input.docId}`;
   const normalizedPayload = {
     ...input.payload,
@@ -219,6 +221,7 @@ export async function queueTenantMutation(input: TenantMutationInput): Promise<v
       normalizedPayload,
       { merge: true }
     );
+    return 'synced';
   } catch (err) {
     reportFirestoreError(err, OperationType.WRITE, path);
     await enqueueOfflineMutation({
@@ -227,6 +230,7 @@ export async function queueTenantMutation(input: TenantMutationInput): Promise<v
       docId: input.docId,
       payload: normalizedPayload,
     });
+    return 'queued';
   }
 }
 
