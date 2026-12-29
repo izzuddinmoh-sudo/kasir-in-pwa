@@ -446,63 +446,66 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({
         <div className="space-y-4">
           <form
             onSubmit={handleAddItemSubmit}
-            className="grid gap-2 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:grid-cols-4"
+            className="space-y-3 rounded-2xl border border-[#E4E6E2] bg-white p-4"
           >
-            <input
-              type="text"
-              value={itemName}
-              onChange={(e) => setItemName(e.target.value)}
-              placeholder="Nama barang / menu"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm sm:col-span-2"
-            />
-            <input
-              type="text"
-              value={itemCategory}
-              onChange={(e) => setItemCategory(e.target.value)}
-              placeholder="Kategori"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            />
-            <select
-              value={itemStation}
-              onChange={(e) => setItemStation(e.target.value as StockStation)}
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            >
-              <option value="bar">Bar</option>
-              <option value="kitchen">Kitchen</option>
-              <option value="retail">Retail</option>
-            </select>
-            <input
-              type="number"
-              value={itemPrice}
-              onChange={(e) => setItemPrice(e.target.value)}
-              placeholder="Harga jual"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            />
-            <input
-              type="number"
-              value={itemCost}
-              onChange={(e) => setItemCost(e.target.value)}
-              placeholder="HPP / modal"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            />
-            <input
-              type="number"
-              value={itemStock}
-              onChange={(e) => setItemStock(e.target.value)}
-              placeholder="Stok awal"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            />
-            <div className="flex gap-2">
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+              <input
+                type="text"
+                value={itemName}
+                onChange={(e) => setItemName(e.target.value)}
+                placeholder="Nama barang / menu"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm md:col-span-5"
+              />
+              <input
+                type="text"
+                value={itemCategory}
+                onChange={(e) => setItemCategory(e.target.value)}
+                placeholder="Kategori"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm md:col-span-4"
+              />
+              <select
+                value={itemStation}
+                onChange={(e) => setItemStation(e.target.value as StockStation)}
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm md:col-span-3"
+              >
+                <option value="bar">Bar</option>
+                <option value="kitchen">Kitchen</option>
+                <option value="retail">Retail</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-12">
+              <input
+                type="number"
+                value={itemPrice}
+                onChange={(e) => setItemPrice(e.target.value)}
+                placeholder="Harga jual"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm lg:col-span-3"
+              />
+              <input
+                type="number"
+                value={itemCost}
+                onChange={(e) => setItemCost(e.target.value)}
+                placeholder="HPP / modal"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm lg:col-span-3"
+              />
+              <input
+                type="number"
+                value={itemStock}
+                onChange={(e) => setItemStock(e.target.value)}
+                placeholder="Stok awal"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm lg:col-span-2"
+              />
               <input
                 type="text"
                 value={itemUnit}
                 onChange={(e) => setItemUnit(e.target.value)}
                 placeholder="Satuan"
-                className="w-20 rounded-xl border border-[#D4D8D1] px-2 py-2 text-sm"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm lg:col-span-2"
               />
               <button
                 type="submit"
-                className="flex-1 rounded-xl bg-[#1B4332] px-3 py-2 text-sm font-bold text-white"
+                className="col-span-2 rounded-xl bg-[#1B4332] px-3 py-2 text-sm font-bold text-white hover:bg-[#143326] sm:col-span-4 lg:col-span-2"
               >
                 + Tambah
               </button>
@@ -578,7 +581,7 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({
         <div className="space-y-4">
           <form
             onSubmit={handleAddCategorySubmit}
-            className="flex gap-2 rounded-2xl border border-[#E4E6E2] bg-white p-4"
+            className="flex flex-col gap-2.5 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:flex-row"
           >
             <input
               type="text"
@@ -624,49 +627,53 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({
         <div className="space-y-4">
           <form
             onSubmit={handleAddIngredientSubmit}
-            className="grid gap-2 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:grid-cols-5"
+            className="space-y-3 rounded-2xl border border-[#E4E6E2] bg-white p-4"
           >
-            <input
-              type="text"
-              value={ingName}
-              onChange={(e) => setIngName(e.target.value)}
-              placeholder="Nama bahan baku"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm sm:col-span-2"
-            />
-            <input
-              type="text"
-              value={ingUnit}
-              onChange={(e) => setIngUnit(e.target.value)}
-              placeholder="Satuan (gr/ml)"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            />
-            <input
-              type="number"
-              value={ingStock}
-              onChange={(e) => setIngStock(e.target.value)}
-              placeholder="Stok awal"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            />
-            <button
-              type="submit"
-              className="rounded-xl bg-[#1B4332] px-3 py-2 text-sm font-bold text-white"
-            >
-              + Bahan
-            </button>
-            <input
-              type="number"
-              value={ingMinStock}
-              onChange={(e) => setIngMinStock(e.target.value)}
-              placeholder="Min stok"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            />
-            <input
-              type="number"
-              value={ingCost}
-              onChange={(e) => setIngCost(e.target.value)}
-              placeholder="Harga/satuan"
-              className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
-            />
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+              <input
+                type="text"
+                value={ingName}
+                onChange={(e) => setIngName(e.target.value)}
+                placeholder="Nama bahan baku"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm md:col-span-6"
+              />
+              <input
+                type="text"
+                value={ingUnit}
+                onChange={(e) => setIngUnit(e.target.value)}
+                placeholder="Satuan (gr/ml)"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm md:col-span-3"
+              />
+              <input
+                type="number"
+                value={ingStock}
+                onChange={(e) => setIngStock(e.target.value)}
+                placeholder="Stok awal"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm md:col-span-3"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <input
+                type="number"
+                value={ingMinStock}
+                onChange={(e) => setIngMinStock(e.target.value)}
+                placeholder="Min stok"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
+              />
+              <input
+                type="number"
+                value={ingCost}
+                onChange={(e) => setIngCost(e.target.value)}
+                placeholder="Harga/satuan"
+                className="rounded-xl border border-[#D4D8D1] px-3 py-2 text-sm"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-[#1B4332] px-3 py-2 text-sm font-bold text-white"
+              >
+                + Bahan
+              </button>
+            </div>
           </form>
 
           <div className="space-y-2">
@@ -767,7 +774,7 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({
         <div className="space-y-4">
           <form
             onSubmit={handleAddRecipeSubmit}
-            className="grid gap-2 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:grid-cols-4"
+            className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:grid-cols-2 lg:grid-cols-4"
           >
             <input
               type="text"
@@ -800,7 +807,7 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({
                 value={recipePrice}
                 onChange={(e) => setRecipePrice(e.target.value)}
                 placeholder="Harga"
-                className="w-24 rounded-xl border border-[#D4D8D1] px-2 py-2 text-sm"
+                className="w-28 rounded-xl border border-[#D4D8D1] px-2 py-2 text-sm"
               />
               <button
                 type="submit"
@@ -865,7 +872,7 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({
         <div className="space-y-4">
           <form
             onSubmit={handleSaveBundleSubmit}
-            className="grid gap-2 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:grid-cols-4"
+            className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:grid-cols-2 lg:grid-cols-4"
           >
             <input
               type="text"
@@ -922,7 +929,7 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({
         <div className="space-y-4">
           <form
             onSubmit={handleSavePromoSubmit}
-            className="grid gap-2 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:grid-cols-4"
+            className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[#E4E6E2] bg-white p-4 sm:grid-cols-2 lg:grid-cols-4"
           >
             <input
               type="text"
