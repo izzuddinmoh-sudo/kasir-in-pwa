@@ -178,6 +178,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     [filteredStockLogs]
   );
 
+  const stockCapitalSummary = useMemo(() => {
+    const bahanModal = state.ingredients.reduce(
+      (s, i) => s + Math.max(0, i.stock) * Math.max(0, i.avg_cost_per_unit || 0),
+      0
+    );
+    const barangModal = state.items
+      .filter((it) => it.stock_type === 'finished')
+      .reduce(
+        (s, it) => s + Math.max(0, it.stock) * Math.max(0, it.avg_cost_per_unit || 0),
+        0
+      );
+    return {
+      bahanModal,
+      barangModal,
+      totalModalStok: bahanModal + barangModal,
+    };
+  }, [state.ingredients, state.items]);
+
   const totalRevenue = completedTx.reduce((s, t) => s + t.total, 0);
   const totalTx = completedTx.length;
   const avgTicket = totalTx > 0 ? totalRevenue / totalTx : 0;
@@ -266,7 +284,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const commissionStats = useMemo(() => {
     const map = new Map<
       string,
-      { name: string; role: string; txCount: number; omzet: number; ratePct: number; commission: number }
+      {
+        name: string;
+        role: string;
+        txCount: number;
+        omzet: number;
+        ratePct: number;
+        commission: number;
+      }
     >();
     state.staff.forEach((st) => {
       map.set(st.name, {
@@ -324,7 +349,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     if (tab === 'performance') {
       exportRowsToCsv(
         `laporan_performa_${suffix}.csv`,
-        ['No Order', 'Waktu', 'Channel', 'Metode Bayar', 'Kasir', 'Petugas', 'Subtotal', 'Pajak', 'Total'],
+        [
+          'No Order',
+          'Waktu',
+          'Channel',
+          'Metode Bayar',
+          'Kasir',
+          'Petugas',
+          'Subtotal',
+          'Pajak',
+          'Total',
+        ],
         completedTx.map((t) => [
           t.orderNo,
           formatDateTime(t.createdAt),
@@ -367,6 +402,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           ['Pemasukan Lainnya', totalOtherIncome],
           ['Pengeluaran Operasional', -totalExpense],
           ['Laba Bersih', netProfit],
+          ['Modal Bahan Baku (Saat Ini)', stockCapitalSummary.bahanModal],
+          ['Modal Barang Jadi (Saat Ini)', stockCapitalSummary.barangModal],
+          ['Total Modal Stok Tersedia (Saat Ini)', stockCapitalSummary.totalModalStok],
         ]
       );
       return;
@@ -581,11 +619,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
-      <div
-        role="tablist"
-        aria-label="Tab Laporan Lengkap"
-        className="flex flex-wrap gap-1.5 pb-1"
-      >
+      <div role="tablist" aria-label="Tab Laporan Lengkap" className="flex flex-wrap gap-1.5 pb-1">
         {TABS.map((t) => {
           const badge =
             (t.id === 'shift_variance' || t.id === 'variance_audit') &&
@@ -612,9 +646,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   title={`${badge} shift berstatus Perlu Review`}
                   aria-label={`${badge} shift perlu review`}
                   className={`min-w-[18px] px-1.5 py-0.5 text-[10px] font-bold rounded-full tabular-nums leading-none text-center ${
-                    active
-                      ? 'bg-white text-[#991B1B]'
-                      : 'bg-[#DC2626] text-white'
+                    active ? 'bg-white text-[#991B1B]' : 'bg-[#DC2626] text-white'
                   }`}
                 >
                   {badge}
@@ -644,7 +676,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
             <div className="bg-white rounded-2xl border border-[#E4E6E2] p-4">
               <div className="text-[12px] text-[#565E59]">Rata-rata Nota</div>
-              <div className="text-[19px] font-bold tabular-nums mt-1">{formatRupiah(avgTicket)}</div>
+              <div className="text-[19px] font-bold tabular-nums mt-1">
+                {formatRupiah(avgTicket)}
+              </div>
             </div>
           </div>
 
@@ -671,7 +705,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <td className="py-2.5 px-3">{channelLabel(tx.channel)}</td>
                       <td className="py-2.5 px-3">
                         {tx.cashierName}
-                        {tx.staffName && tx.staffName !== tx.cashierName ? ` · ${tx.staffName}` : ''}
+                        {tx.staffName && tx.staffName !== tx.cashierName
+                          ? ` · ${tx.staffName}`
+                          : ''}
                       </td>
                       <td className="py-2.5 px-3 uppercase">{tx.paymentMethod}</td>
                       <td className="py-2.5 px-4 text-right font-bold tabular-nums">
@@ -705,7 +741,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <div className="bg-white rounded-2xl border border-[#E4E6E2] p-4">
               <div className="text-[12px] text-[#565E59]">Rata-rata / Hari</div>
               <div className="text-[20px] font-bold tabular-nums mt-1">
-                {dailySeries.length > 0 ? (totalVisitors / dailySeries.length).toFixed(1) : '0'} orang
+                {dailySeries.length > 0
+                  ? (totalVisitors / dailySeries.length).toFixed(1)
+                  : '0'}{' '}
+                orang
               </div>
             </div>
             <div className="bg-white rounded-2xl border border-[#E4E6E2] p-4 col-span-2 sm:col-span-1">
@@ -845,6 +884,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {formatRupiah(netProfit)}
             </span>
           </div>
+
+          <div className="mt-4 pt-4 border-t border-[#E4E6E2] space-y-2 text-[13px]">
+            <div className="font-bold text-[#141715]">Posisi Modal Stok Cafe (Saat Ini)</div>
+            <div className="flex justify-between text-[#565E59]">
+              <span>Modal Bahan Baku</span>
+              <span className="font-semibold text-[#141715]">
+                {formatRupiah(stockCapitalSummary.bahanModal)}
+              </span>
+            </div>
+            <div className="flex justify-between text-[#565E59]">
+              <span>Modal Barang Jadi</span>
+              <span className="font-semibold text-[#141715]">
+                {formatRupiah(stockCapitalSummary.barangModal)}
+              </span>
+            </div>
+            <div className="flex justify-between font-bold text-accent">
+              <span>Total Modal Stok Tersedia</span>
+              <span>{formatRupiah(stockCapitalSummary.totalModalStok)}</span>
+            </div>
+          </div>
         </div>
       )}
 
@@ -853,7 +912,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div className="bg-white rounded-2xl border border-[#E4E6E2] p-4">
               <div className="text-[12px] text-[#565E59]">Dasar Pengenaan Pajak (DPP)</div>
-              <div className="text-[19px] font-bold tabular-nums mt-1">{formatRupiah(totalDpp)}</div>
+              <div className="text-[19px] font-bold tabular-nums mt-1">
+                {formatRupiah(totalDpp)}
+              </div>
             </div>
             <div className="bg-white rounded-2xl border border-[#E4E6E2] p-4">
               <div className="text-[12px] text-[#565E59]">
@@ -931,7 +992,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <td className="py-2.5 px-4 font-bold">{c.name}</td>
                     <td className="py-2.5 px-3 text-[#565E59]">{c.role}</td>
                     <td className="py-2.5 px-3 text-right tabular-nums">{c.txCount}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">{formatRupiah(c.omzet)}</td>
+                    <td className="py-2.5 px-3 text-right tabular-nums">
+                      {formatRupiah(c.omzet)}
+                    </td>
                     <td className="py-2.5 px-3 text-right tabular-nums">{c.ratePct}%</td>
                     <td className="py-2.5 px-4 text-right tabular-nums font-bold text-accent">
                       {formatRupiah(c.commission)}
@@ -955,7 +1018,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 <div key={p.method} className="px-4 py-3 flex items-center justify-between">
                   <div>
                     <div className="font-bold">{p.method}</div>
-                    <div className="text-[12px] text-[#565E59] tabular-nums">{p.count} transaksi</div>
+                    <div className="text-[12px] text-[#565E59] tabular-nums">
+                      {p.count} transaksi
+                    </div>
                   </div>
                   <div className="font-bold tabular-nums">{formatRupiah(p.total)}</div>
                 </div>
@@ -972,7 +1037,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 <div key={c.channel} className="px-4 py-3 flex items-center justify-between">
                   <div>
                     <div className="font-bold">{c.channel}</div>
-                    <div className="text-[12px] text-[#565E59] tabular-nums">{c.count} transaksi</div>
+                    <div className="text-[12px] text-[#565E59] tabular-nums">
+                      {c.count} transaksi
+                    </div>
                   </div>
                   <div className="font-bold tabular-nums">{formatRupiah(c.total)}</div>
                 </div>
@@ -1127,10 +1194,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         ? 'SELESAI'
                         : 'OK';
                     return (
-                      <tr
-                        key={sh.id}
-                        className={needsReview ? 'bg-[#FEF2F2]/60' : undefined}
-                      >
+                      <tr key={sh.id} className={needsReview ? 'bg-[#FEF2F2]/60' : undefined}>
                         <td className="py-2.5 px-4 tabular-nums text-[#565E59]">
                           {formatDateTime(sh.closedAt || sh.openedAt)}
                         </td>
@@ -1294,7 +1358,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 {formatRupiah(totalShiftDiffNet)}
               </div>
               <div className="text-[11px] text-[#7A827D] tabular-nums mt-0.5">
-                Lebih {formatRupiah(totalShiftDiffPlus)} · Kurang {formatRupiah(Math.abs(totalShiftDiffMinus))}
+                Lebih {formatRupiah(totalShiftDiffPlus)} · Kurang{' '}
+                {formatRupiah(Math.abs(totalShiftDiffMinus))}
               </div>
             </div>
             <div className="bg-white rounded-2xl border border-[#E4E6E2] p-4">
@@ -1344,10 +1409,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     const diff = sh.cashDiff || 0;
                     const needsReview = Boolean(sh.needsReview);
                     return (
-                      <tr
-                        key={sh.id}
-                        className={needsReview ? 'bg-[#FEF2F2]/60' : undefined}
-                      >
+                      <tr key={sh.id} className={needsReview ? 'bg-[#FEF2F2]/60' : undefined}>
                         <td className="py-2.5 px-4 tabular-nums text-[#565E59]">
                           {formatDateTime(sh.closedAt || sh.openedAt)}
                         </td>
