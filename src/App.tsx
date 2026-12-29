@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Menu, Lock, LockOpen, LogOut, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Menu, Lock, LockOpen, ShieldCheck } from 'lucide-react';
 import type {
   AppState,
   AuditLog,
@@ -84,10 +84,10 @@ const ROUTE_TITLES: Record<SidebarRoute, string> = {
   mgmt_bundles: 'Bundling Menu',
   mgmt_promos: 'Promo Persentase',
   mgmt_staff: 'Staf & Hak Akses',
-  finance: 'Keuangan & Cash Drawer',
+  finance: 'Cash Drawer & Mutasi',
   shift: 'Shift & Rekonsiliasi',
   reports: 'Laporan Lengkap',
-  settings: 'Pengaturan',
+  settings: 'Outlet, Printer & Sync',
 };
 
 type BrandOverride = 'kasir-in' | 'takeitlab' | 'irama-kopi' | null;
@@ -1283,29 +1283,36 @@ export default function App() {
 
   if (isAuthGateVisible) {
     return (
-      <div className="min-h-screen bg-[#F2F4F1] text-[#141715] flex flex-col">
-        <header className="h-14 bg-white border-b border-[#E4E6E2] px-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-[#1B4332] text-white flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-4 h-4" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold truncate">{state.settings.outletName}</div>
-              <div className="text-[11px] text-[#565E59] truncate">Portal Masuk Operasional</div>
+      <div className="min-h-screen bg-[#F6F7F5] text-[#141715] flex flex-col">
+        <div className="bg-gradient-to-br from-[#1B4332] via-[#1E4D3B] to-[#0F2A1F] text-white px-4 pt-5 pb-14">
+          <div className="max-w-md mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4 text-[#A7F3D0]" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[14px] font-bold truncate">{state.settings.outletName}</div>
+                <div className="text-[11px] text-white/75 truncate">
+                  Kasir-In · Portal Operasional
+                </div>
+              </div>
             </div>
+            <span className="px-2.5 py-1 rounded-full bg-white/15 border border-white/20 text-[10px] font-bold text-[#A7F3D0] shrink-0">
+              Offline Ready
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={() => requestOwnerUnlock('mgmt_items')}
-            className="h-9 px-3 rounded-xl text-[12px] font-bold border border-[#D4D8D1] bg-white hover:bg-[#F2F4F1] flex items-center gap-1.5 cursor-pointer"
-          >
-            <Lock className="w-3.5 h-3.5" />
-            <span>Mode Owner</span>
-          </button>
-        </header>
+          <div className="max-w-md mx-auto mt-5">
+            <h1 className="text-[20px] font-extrabold tracking-tight leading-snug">
+              Siap melayani shift hari ini.
+            </h1>
+            <p className="text-[12px] text-white/80 mt-1">
+              Pilih posisi staf dan masukkan kode khusus untuk membuka kasir.
+            </p>
+          </div>
+        </div>
 
-        <main className="flex-1 flex items-center justify-center p-4">
-          <div className="w-full max-w-md">
+        <main className="flex-1 px-4 -mt-9 pb-6">
+          <div className="w-full max-w-md mx-auto">
             <StaffLoginGate
               outletName={state.settings.outletName}
               logoDataUrl={state.settings.logoDataUrl}
@@ -1376,6 +1383,7 @@ export default function App() {
         onBlockedNavigate={(label) => toast(`Akses "${label}" dibatasi oleh Owner.`)}
         onLockOrUnlockOwner={handleHeaderAccessAction}
         onStaffLogout={handleStaffLogout}
+        onExitApp={handleExitApp}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
@@ -1422,7 +1430,7 @@ export default function App() {
               onClick={handleHeaderAccessAction}
               className={`h-9 px-3 rounded-xl text-[12px] font-bold flex items-center gap-1.5 border cursor-pointer ${
                 mode === 'owner'
-                  ? 'bg-[#141715] text-white border-[#141715]'
+                  ? 'bg-[#1B4332] text-white border-[#1B4332]'
                   : 'bg-white text-[#141715] border-[#D4D8D1] hover:bg-[#F2F4F1]'
               }`}
             >
@@ -1437,14 +1445,6 @@ export default function App() {
                   <span>Mode Owner</span>
                 </>
               )}
-            </button>
-            <button
-              type="button"
-              onClick={handleExitApp}
-              className="h-9 px-3 rounded-xl text-[12px] font-bold flex items-center gap-1.5 border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Keluar</span>
             </button>
           </div>
         </header>
