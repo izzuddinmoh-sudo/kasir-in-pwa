@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Menu, Lock, LockOpen, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Menu, Lock, LockOpen, RefreshCw, ShieldCheck } from 'lucide-react';
 import type {
   AppState,
   AuditLog,
@@ -241,6 +241,7 @@ export default function App() {
   const [switchTargetStaffId, setSwitchTargetStaffId] = useState<string | null>(null);
 
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [autoLockSecondsLeft, setAutoLockSecondsLeft] = useState<number | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
@@ -259,6 +260,11 @@ export default function App() {
     }, 3600);
   }, []);
 
+  const refreshQueueCount = useCallback(async () => {
+    const q = await getOfflineQueue();
+    setPendingSyncCount(q.filter((e) => !e.synced).length);
+  }, []);
+
   const syncDoc = useCallback(
     (collectionName: 'items' | 'ingredients' | 'transactions', docId: string, payload: unknown) => {
       const base = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
@@ -271,9 +277,37 @@ export default function App() {
           tenantId: effectiveTenantId,
           updatedAt: typeof base.updatedAt === 'string' ? base.updatedAt : new Date().toISOString(),
         },
-      });
+      }).then(() => refreshQueueCount());
     },
-    [effectiveTenantId]
+    [effectiveTenantId, refreshQueueCount]
+  );
+
+  const syncDocWithStatus = useCallback(
+    async (
+      collectionName: 'items' | 'ingredients' | 'transactions',
+      docId: string,
+      payload: unknown,
+      label: string
+    ) => {
+      const base = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+      const status = await queueTenantMutation({
+        tenantId: effectiveTenantId,
+        collectionName,
+        docId,
+        payload: {
+          ...base,
+          tenantId: effectiveTenantId,
+          updatedAt: typeof base.updatedAt === 'string' ? base.updatedAt : new Date().toISOString(),
+        },
+      });
+      await refreshQueueCount();
+      if (status === 'synced') {
+        toast(`${label} terkirim ke Firestore (${effectiveTenantId}).`);
+      } else {
+        toast(`${label} tersimpan lokal (antrean offline). Cek log Firestore.`);
+      }
+    },
+    [effectiveTenantId, refreshQueueCount, toast]
   );
 
   // Sinkronisasi 2 arah master barang & bahan baku (APK <-> Web)
@@ -557,11 +591,6 @@ export default function App() {
     ]
   );
 
-  const refreshQueueCount = useCallback(async () => {
-    const q = await getOfflineQueue();
-    setPendingSyncCount(q.filter((e) => !e.synced).length);
-  }, []);
-
   const syncAllQueues = useCallback(
     async (
       notifyOnEmpty = false
@@ -656,6 +685,18 @@ export default function App() {
     },
     [urlBrand, refreshQueueCount, toast]
   );
+
+  const handleManualRefresh = useCallback(async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await syncAllQueues(true);
+    } catch {
+      toast('Gagal memuat ulang data. Cek koneksi internet.');
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [isRefreshing, syncAllQueues, toast]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -1391,7 +1432,7 @@ export default function App() {
             voidedAt: nowIso,
             synced: false,
           };
-          syncDoc('transactions', voidedTx.id, voidedTx);
+          void syncDocWithStatus('transactions', voidedTx.id, voidedTx, `Void ${tx.orderNo}`);
 
           return {
             ...prev,
@@ -1407,7 +1448,6 @@ export default function App() {
             ),
           };
         });
-        toast(`Transaksi ${tx.orderNo} di-void.`);
       },
     });
   };
@@ -1556,6 +1596,16 @@ export default function App() {
                 {formatCountdown(autoLockSecondsLeft)}
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => void handleManualRefresh()}
+              disabled={isRefreshing}
+              title="Sinkronisasi & tarik data terbaru"
+              className="h-9 px-3 rounded-xl text-[12px] font-bold flex items-center gap-1.5 border border-[#D4D8D1] bg-white text-[#141715] hover:bg-[#F2F4F1] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{isRefreshing ? 'Sync...' : 'Refresh'}</span>
+            </button>
             <button
               type="button"
               onClick={handleHeaderAccessAction}
@@ -1790,10 +1840,24 @@ export default function App() {
                 const nowIso = new Date().toISOString();
                 if (payload.targetType === 'ingredient') {
                   const updatedIng = res.nextState.ingredients.find((i) => i.id === payload.targetId);
-                  if (updatedIng) syncDoc('ingredients', updatedIng.id, { ...updatedIng, updatedAt: nowIso });
+                  if (updatedIng) {
+                    void syncDocWithStatus(
+                      'ingredients',
+                      updatedIng.id,
+                      { ...updatedIng, updatedAt: nowIso },
+                      `Pembelian bahan "${updatedIng.name}"`
+                    );
+                  }
                 } else {
                   const updatedItem = res.nextState.items.find((i) => i.id === payload.targetId);
-                  if (updatedItem) syncDoc('items', updatedItem.id, { ...updatedItem, updatedAt: nowIso });
+                  if (updatedItem) {
+                    void syncDocWithStatus(
+                      'items',
+                      updatedItem.id,
+                      { ...updatedItem, updatedAt: nowIso },
+                      `Pembelian barang "${updatedItem.name}"`
+                    );
+                  }
                 }
                 setState(() => ({
                   ...res.nextState,
@@ -2160,7 +2224,12 @@ export default function App() {
                       ...payload,
                       updatedAt: nowIso,
                     };
-                    syncDoc('ingredients', newIng.id, newIng);
+                    void syncDocWithStatus(
+                      'ingredients',
+                      newIng.id,
+                      newIng,
+                      `Bahan "${newIng.name}"`
+                    );
                     setState((prev) => ({
                       ...prev,
                       ingredients: [newIng, ...prev.ingredients],
@@ -2176,12 +2245,16 @@ export default function App() {
                       name: (patch.name ?? current.name).trim() || current.name,
                       updatedAt: nowIso,
                     };
-                    syncDoc('ingredients', id, updated);
+                    void syncDocWithStatus(
+                      'ingredients',
+                      id,
+                      updated,
+                      `Bahan "${updated.name}"`
+                    );
                     setState((prev) => ({
                       ...prev,
                       ingredients: prev.ingredients.map((i) => (i.id === id ? updated : i)),
                     }));
-                    toast('Nama / detail bahan baku diperbarui.');
                   },
                   onRestockIngredient: (id, addQty, unitCost, note, costMethod, inputUnit, conv) => {
                     const factor = conv || 1;
@@ -2198,7 +2271,14 @@ export default function App() {
                     if (res.ok) {
                       const nowIso = new Date().toISOString();
                       const updated = res.nextState.ingredients.find((i) => i.id === id);
-                      if (updated) syncDoc('ingredients', id, { ...updated, updatedAt: nowIso });
+                      if (updated) {
+                        void syncDocWithStatus(
+                          'ingredients',
+                          id,
+                          { ...updated, updatedAt: nowIso },
+                          `Restok "${updated.name}"`
+                        );
+                      }
                       setState({
                         ...res.nextState,
                         ingredients: res.nextState.ingredients.map((i) =>
@@ -2210,7 +2290,14 @@ export default function App() {
                   onUpdateIngredientMinStock: (id, minStock) => {
                     const nowIso = new Date().toISOString();
                     const current = stateRef.current.ingredients.find((i) => i.id === id);
-                    if (current) syncDoc('ingredients', id, { ...current, min_stock: minStock, updatedAt: nowIso });
+                    if (current) {
+                      void syncDocWithStatus(
+                        'ingredients',
+                        id,
+                        { ...current, min_stock: minStock, updatedAt: nowIso },
+                        `Min stok "${current.name}"`
+                      );
+                    }
                     setState((prev) => ({
                       ...prev,
                       ingredients: prev.ingredients.map((i) =>
@@ -2229,7 +2316,14 @@ export default function App() {
                     if (payload.id) {
                       const current = stateRef.current.items.find((it) => it.id === payload.id);
                       const updated = current ? { ...current, ...payload, updatedAt: nowIso } : null;
-                      if (updated) syncDoc('items', updated.id, updated);
+                      if (updated) {
+                        void syncDocWithStatus(
+                          'items',
+                          updated.id,
+                          updated,
+                          `Barang "${updated.name}"`
+                        );
+                      }
                       setState((prev) => ({
                         ...prev,
                         items: prev.items.map((it) =>
@@ -2258,7 +2352,12 @@ export default function App() {
                       imageUrl: payload.imageUrl,
                       updatedAt: nowIso,
                     };
-                    syncDoc('items', newItem.id, newItem);
+                    void syncDocWithStatus(
+                      'items',
+                      newItem.id,
+                      newItem,
+                      `Barang "${newItem.name}"`
+                    );
                     setState((prev) => ({ ...prev, items: [newItem, ...prev.items] }));
                   },
                   onRestockFinishedItem: (id, addQty, unitCost, note, costMethod, inputUnit, conv) => {
@@ -2276,7 +2375,14 @@ export default function App() {
                     if (res.ok) {
                       const nowIso = new Date().toISOString();
                       const updated = res.nextState.items.find((i) => i.id === id);
-                      if (updated) syncDoc('items', id, { ...updated, updatedAt: nowIso });
+                      if (updated) {
+                        void syncDocWithStatus(
+                          'items',
+                          id,
+                          { ...updated, updatedAt: nowIso },
+                          `Restok "${updated.name}"`
+                        );
+                      }
                       setState({
                         ...res.nextState,
                         items: res.nextState.items.map((i) =>
@@ -2288,7 +2394,14 @@ export default function App() {
                   onUpdateItemMinStock: (id, minStock) => {
                     const nowIso = new Date().toISOString();
                     const current = stateRef.current.items.find((i) => i.id === id);
-                    if (current) syncDoc('items', id, { ...current, min_stock: minStock, updatedAt: nowIso });
+                    if (current) {
+                      void syncDocWithStatus(
+                        'items',
+                        id,
+                        { ...current, min_stock: minStock, updatedAt: nowIso },
+                        `Min stok "${current.name}"`
+                      );
+                    }
                     setState((prev) => ({
                       ...prev,
                       items: prev.items.map((i) =>
@@ -2334,7 +2447,14 @@ export default function App() {
                     if (payload.id) {
                       const current = stateRef.current.items.find((it) => it.id === payload.id);
                       const updated = current ? { ...current, ...payload, updatedAt: nowIso } : null;
-                      if (updated) syncDoc('items', updated.id, updated);
+                      if (updated) {
+                        void syncDocWithStatus(
+                          'items',
+                          updated.id,
+                          updated,
+                          `Resep "${updated.name}"`
+                        );
+                      }
                       setState((prev) => ({
                         ...prev,
                         items: prev.items.map((it) =>
@@ -2362,7 +2482,12 @@ export default function App() {
                       imageUrl: payload.imageUrl,
                       updatedAt: nowIso,
                     };
-                    syncDoc('items', newItem.id, newItem);
+                    void syncDocWithStatus(
+                      'items',
+                      newItem.id,
+                      newItem,
+                      `Resep "${newItem.name}"`
+                    );
                     setState((prev) => ({ ...prev, items: [newItem, ...prev.items] }));
                   },
                   onProduceBatch: (itemId, qty, note) => {
@@ -2383,9 +2508,20 @@ export default function App() {
                       ing.stock -= need;
                     }
                     const nowIso = new Date().toISOString();
-                    nextIngredients.forEach((ig) => syncDoc('ingredients', ig.id, { ...ig, updatedAt: nowIso }));
-                    const updatedItem = { ...target, batch_stock: (target.batch_stock || 0) + qty, updatedAt: nowIso };
-                    syncDoc('items', itemId, updatedItem);
+                    nextIngredients.forEach((ig) =>
+                      syncDoc('ingredients', ig.id, { ...ig, updatedAt: nowIso })
+                    );
+                    const updatedItem = {
+                      ...target,
+                      batch_stock: (target.batch_stock || 0) + qty,
+                      updatedAt: nowIso,
+                    };
+                    void syncDocWithStatus(
+                      'items',
+                      itemId,
+                      updatedItem,
+                      `Produksi "${target.name}"`
+                    );
                     setState((prev) => ({
                       ...prev,
                       ingredients: nextIngredients.map((ig) => ({ ...ig, updatedAt: nowIso })),
@@ -2437,7 +2573,14 @@ export default function App() {
                             updatedAt: nowIso,
                           }
                         : null;
-                      if (updated) syncDoc('items', updated.id, updated);
+                      if (updated) {
+                        void syncDocWithStatus(
+                          'items',
+                          updated.id,
+                          updated,
+                          `Bundling "${updated.name}"`
+                        );
+                      }
                       setState((prev) => ({
                         ...prev,
                         items: prev.items.map((it) => (it.id === payload.id && updated ? updated : it)),
@@ -2465,7 +2608,12 @@ export default function App() {
                       imageUrl: payload.imageUrl,
                       updatedAt: nowIso,
                     };
-                    syncDoc('items', newBundle.id, newBundle);
+                    void syncDocWithStatus(
+                      'items',
+                      newBundle.id,
+                      newBundle,
+                      `Bundling "${newBundle.name}"`
+                    );
                     setState((prev) => ({ ...prev, items: [newBundle, ...prev.items] }));
                   },
                   onSavePromo: (payload) => {
@@ -2565,6 +2713,7 @@ export default function App() {
                         stockLogs: [...logs, ...prev.stockLogs].slice(0, 500),
                       };
                     });
+                    toast(`${entries.length} data opname dikirim ke Firestore.`);
                   },
                 }}
               />
@@ -2602,13 +2751,18 @@ export default function App() {
             const nowIso = new Date().toISOString();
             const current = stateRef.current.items.find((i) => i.id === itemId);
             if (current) {
-              syncDoc('items', itemId, {
-                ...current,
-                sell_price: updates.sell_price,
-                channel_pricing: updates.channel_pricing,
-                taxMode: updates.taxMode,
-                updatedAt: nowIso,
-              });
+              void syncDocWithStatus(
+                'items',
+                itemId,
+                {
+                  ...current,
+                  sell_price: updates.sell_price,
+                  channel_pricing: updates.channel_pricing,
+                  taxMode: updates.taxMode,
+                  updatedAt: nowIso,
+                },
+                `Harga "${current.name}"`
+              );
             }
             setState((prev) => ({
               ...prev,
@@ -2625,7 +2779,6 @@ export default function App() {
               ),
             }));
             setPriceEditorItemId(null);
-            toast('Harga menu diperbarui.');
           }}
         />
       )}
