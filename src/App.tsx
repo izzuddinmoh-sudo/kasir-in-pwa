@@ -41,6 +41,14 @@ import {
   confirmTakeItLabOrderAndStamp,
   type TakeItLabOrder,
 } from './lib/takeItLabBridge';
+import {
+  applyImportedFileToState,
+  downloadMenuTemplateCsv,
+  exportMenuCsv,
+  exportMenuJson,
+  type ImportSummary,
+  type PortMenuKey,
+} from './lib/menuPortHandlers';
 import { updateOwnerPin } from './lib/security';
 import {
   buildOrderNumber,
@@ -319,6 +327,80 @@ export default function App() {
       }
     },
     [effectiveTenantId, refreshQueueCount, toast]
+  );
+
+  const handleExportMenuCsv = useCallback(
+    (menu: PortMenuKey) => {
+      exportMenuCsv(menu, stateRef.current, effectiveTenantId);
+      toast(`Ekspor CSV ${menu} diunduh.`);
+    },
+    [effectiveTenantId, toast]
+  );
+
+  const handleExportMenuJson = useCallback(
+    (menu: PortMenuKey) => {
+      exportMenuJson(menu, stateRef.current, effectiveTenantId);
+      toast(`Backup JSON ${menu} diunduh.`);
+    },
+    [effectiveTenantId, toast]
+  );
+
+  const handleDownloadMenuTemplate = useCallback(
+    (menu: PortMenuKey) => {
+      downloadMenuTemplateCsv(menu);
+      toast(`Template CSV ${menu} diunduh.`);
+    },
+    [toast]
+  );
+
+  const handleImportMenuFile = useCallback(
+    async (menu: PortMenuKey, file: File) => {
+      try {
+        const rawText = await file.text();
+        let syncedList: ImportSummary['syncedDocs'] = [];
+        let summaryMsg = '';
+
+        setState((prev) => {
+          const res = applyImportedFileToState(
+            prev,
+            menu,
+            file.name,
+            rawText,
+            effectiveTenantId
+          );
+          syncedList = res.summary.syncedDocs;
+          summaryMsg = `Impor ${menu}: +${res.summary.added} baru, ~${res.summary.updated} update, ${res.summary.skipped} dilewati.`;
+          return res.nextState;
+        });
+
+        if (syncedList.length > 0) {
+          await Promise.all(
+            syncedList.map((d) =>
+              syncDocWithStatus(d.collectionName, d.docId, d.payload, d.label)
+            )
+          );
+        }
+        toast(summaryMsg || 'Impor selesai.');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Gagal mengimpor file.');
+      }
+    },
+    [effectiveTenantId, syncDocWithStatus, toast]
+  );
+
+  const menuPortProps = useMemo(
+    () => ({
+      onExportCsv: handleExportMenuCsv,
+      onExportJson: handleExportMenuJson,
+      onDownloadTemplate: handleDownloadMenuTemplate,
+      onImportFile: handleImportMenuFile,
+    }),
+    [
+      handleExportMenuCsv,
+      handleExportMenuJson,
+      handleDownloadMenuTemplate,
+      handleImportMenuFile,
+    ]
   );
 
   // Sinkronisasi 2 arah master barang & bahan baku (APK <-> Web)
@@ -654,7 +736,6 @@ export default function App() {
 
       const flushRes = await flushOfflineQueue(tenantId);
 
-      // Tarik data terbaru dari server saat sync/refresh paksa (acuan utama server)
       try {
         const freshQueue = await getOfflineQueue();
         const pendingDeleteItemIds = new Set(
@@ -1878,6 +1959,10 @@ export default function App() {
               state={state}
               mode={mode}
               pendingSyncCount={pendingSyncCount}
+              onExportPurchasesCsv={() => handleExportMenuCsv('purchases')}
+              onExportPurchasesJson={() => handleExportMenuJson('purchases')}
+              onDownloadPurchasesTemplate={() => handleDownloadMenuTemplate('purchases')}
+              onImportPurchasesFile={(file) => void handleImportMenuFile('purchases', file)}
               onAddPurchase={(payload) => {
                 const target =
                   payload.targetType === 'ingredient'
@@ -2197,6 +2282,10 @@ export default function App() {
           {activeRoute === 'mgmt_staff' && mode === 'owner' && (
             <StaffManagementView
               staff={state.staff}
+              onExportStaffCsv={() => handleExportMenuCsv('staff')}
+              onExportStaffJson={() => handleExportMenuJson('staff')}
+              onDownloadStaffTemplate={() => handleDownloadMenuTemplate('staff')}
+              onImportStaffFile={(file) => void handleImportMenuFile('staff', file)}
               onSaveStaff={(payload) => {
                 const nowIso = new Date().toISOString();
                 setState((prev) => {
@@ -2259,6 +2348,8 @@ export default function App() {
           {activeRoute === 'reports' && mode === 'owner' && (
             <ReportsView
               state={state}
+              onExportTransactionsCsv={() => handleExportMenuCsv('transactions')}
+              onExportTransactionsJson={() => handleExportMenuJson('transactions')}
               onOpenPrint={(tx, station) => {
                 setPrintTx(tx);
                 setPrintStation(station);
@@ -2278,6 +2369,7 @@ export default function App() {
               <ManagementViews
                 route={activeRoute}
                 state={state}
+                portHandlers={menuPortProps}
                 handlers={{
                   onOpenPriceEditor: (itemId) => setPriceEditorItemId(itemId),
                   onAddIngredient: (payload) => {
