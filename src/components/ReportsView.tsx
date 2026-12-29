@@ -196,7 +196,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const grossProfit = totalRevenue - totalTax - totalHppSnapshot;
   const netProfit = grossProfit + totalOtherIncome - totalExpense;
 
-  // Daily visitor & revenue series for bar chart
   const dailySeries = useMemo(() => {
     const map = new Map<
       string,
@@ -230,7 +229,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const maxVisitors = Math.max(1, ...dailySeries.map((d) => d.visitors));
 
-  // Best-selling items & categories
   const itemStats = useMemo(() => {
     const map = new Map<
       string,
@@ -265,7 +263,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return Array.from(map.values()).sort((a, b) => b.revenue - a.revenue);
   }, [itemStats]);
 
-  // Staff Commission Report
   const commissionStats = useMemo(() => {
     const map = new Map<
       string,
@@ -513,7 +510,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </button>
       </div>
 
-      {/* Date Range Filter (Dari - Sampai + Terapkan + Active Presets) */}
       <div className="bg-white rounded-2xl border border-[#E4E6E2] p-3 flex flex-wrap items-center gap-2 text-[12px]">
         <div className="flex items-center gap-1.5">
           <span className="font-semibold text-[#565E59]">Dari</span>
@@ -585,7 +581,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
-      {/* Tab strip (wrapped so no tab is hidden by overflow) */}
       <div
         role="tablist"
         aria-label="Tab Laporan Lengkap"
@@ -630,7 +625,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         })}
       </div>
 
-      {/* PERFORMA */}
       {tab === 'performance' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -699,7 +693,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       )}
 
-      {/* GRAFIK PENGUNJUNG */}
       {tab === 'visitors' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -744,7 +737,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       </span>
                       <div
                         className="w-full max-w-[38px] rounded-t-lg bg-accent transition-all"
-                        style={{ height: `${d.visitors > 0 ? Math.max(8, heightPct) : 2}%`, opacity: d.visitors > 0 ? 1 : 0.15 }}
+                        style={{
+                          height: `${d.visitors > 0 ? Math.max(8, heightPct) : 2}%`,
+                          opacity: d.visitors > 0 ? 1 : 0.15,
+                        }}
                         title={`${d.date}: ${d.visitors} pengunjung · ${formatRupiah(d.revenue)}`}
                       />
                       <span className="text-[10px] text-[#565E59] tabular-nums">
@@ -759,7 +755,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       )}
 
-      {/* BARANG & KATEGORI */}
       {tab === 'items' && (
         <div className="grid lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E4E6E2] overflow-hidden">
@@ -816,7 +811,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       )}
 
-      {/* LABA RUGI */}
       {tab === 'profit_loss' && (
         <div className="bg-white rounded-2xl border border-[#E4E6E2] p-5 max-w-xl space-y-3 text-[14px] tabular-nums">
           <div className="flex justify-between py-2 border-b border-[#F0F1EE]">
@@ -854,7 +848,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       )}
 
-      {/* LAPORAN PAJAK */}
       {tab === 'tax' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -915,7 +908,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       )}
 
-      {/* KOMISI STAF */}
       {tab === 'commissions' && (
         <div className="bg-white rounded-2xl border border-[#E4E6E2] overflow-hidden">
           <div className="px-4 py-3 border-b border-[#E4E6E2] font-bold text-[14px]">
@@ -952,7 +944,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       )}
 
-      {/* METODE & CHANNEL */}
       {tab === 'payments' && (
         <div className="grid md:grid-cols-2 gap-4">
           <div className="bg-white rounded-2xl border border-[#E4E6E2] overflow-hidden">
@@ -991,7 +982,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       )}
 
-      {/* ARUS STOK & SUPPLIER */}
       {tab === 'stock_flow' && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl border border-[#E4E6E2] overflow-hidden">
@@ -1073,7 +1063,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       )}
 
-      {/* SELISIH & AUDIT */}
       {tab === 'variance_audit' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1110,7 +1099,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
           )}
 
-          {/* (a) Rekap Selisih Tutup Shift */}
           <div className="bg-white rounded-2xl border border-[#E4E6E2] overflow-hidden">
             <div className="px-4 py-3 border-b border-[#E4E6E2] font-bold text-[14px]">
               Rekap Selisih Tutup Shift ({dateFrom} s/d {dateTo})
@@ -1214,7 +1202,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
           </div>
 
-          {/* (b) Rekap Selisih Stok Opname */}
           <div className="bg-white rounded-2xl border border-[#E4E6E2] overflow-hidden">
             <div className="px-4 py-3 border-b border-[#E4E6E2] font-bold text-[14px]">
               Rekap Selisih Stok Opname ({opnameVarianceLogs.length})
@@ -1279,7 +1266,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </div>
         </div>
       )}
-      {/* SELISIH SHIFT */}
+
       {tab === 'shift_variance' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
