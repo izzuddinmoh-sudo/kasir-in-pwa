@@ -33,7 +33,6 @@ export const firebaseApp =
   getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 export const db = getFirestore(firebaseApp);
-
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId ?? 'irama-kopi-dev';
 
 export enum OperationType {
@@ -56,10 +55,7 @@ export interface FirestoreErrorInfo {
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
     tenantId?: string | null;
-    providerInfo: Array<{
-      providerId?: string | null;
-      email?: string | null;
-    }>;
+    providerInfo: Array<{ providerId?: string | null; email?: string | null }>;
   };
 }
 
@@ -123,38 +119,30 @@ export function classifyFirestoreError(
   const code = (info.code ?? '').toLowerCase();
   const msg = info.error.toLowerCase();
 
-  if (
-    code.includes('permission-denied') ||
-    msg.includes('missing or insufficient permissions')
-  ) {
+  if (code.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
     return {
       kind: 'permission',
-      message: `Akses Cloud Firestore (${FIREBASE_PROJECT_ID}) belum diizinkan oleh aturan keamanan Firebase. Perubahan tetap aman tersimpan di perangkat ini.`,
+      message: `Akses Cloud Firestore (${FIREBASE_PROJECT_ID}) belum diizinkan. Data tetap aman di perangkat ini.`,
       info,
     };
   }
-
   if (code.includes('resource-exhausted') || msg.includes('quota exceeded')) {
     return {
       kind: 'quota',
-      message:
-        'Kuota harian Cloud Firestore sedang penuh. Data tetap tersimpan di perangkat ini dan akan pulih saat kuota direset.',
+      message: 'Kuota harian Cloud Firestore penuh. Data tetap aman di perangkat ini.',
       info,
     };
   }
-
   if (
     code.includes('invalid-argument') &&
     (msg.includes('exceeds the maximum allowed size') || msg.includes('too large'))
   ) {
     return {
       kind: 'payload',
-      message:
-        'Ukuran data terlalu besar untuk dikirim ke database. Coba gunakan foto menu yang lebih kecil.',
+      message: 'Ukuran data terlalu besar untuk Firestore.',
       info,
     };
   }
-
   if (
     code.includes('unavailable') ||
     code.includes('deadline-exceeded') ||
@@ -165,24 +153,17 @@ export function classifyFirestoreError(
   ) {
     return {
       kind: 'offline',
-      message:
-        'Koneksi ke Cloud Firestore sedang terganggu. Data tetap tersimpan di perangkat ini dan akan dikirim otomatis saat kembali online.',
+      message: 'Koneksi ke Cloud Firestore terganggu. Data masuk antrean offline.',
       info,
     };
   }
-
   return {
     kind: 'unknown',
-    message:
-      'Sebagian perubahan belum terkirim ke Cloud Firestore. Data aman di perangkat ini—silakan coba kirim ulang.',
+    message: 'Sebagian perubahan belum terkirim ke Cloud Firestore.',
     info,
   };
 }
 
-/**
- * Mencatat error Firestore dengan format JSON terstruktur dan mengembalikan
- * pesan ramah berbahasa Indonesia agar UI tidak pernah macet atau gelap.
- */
 export function reportFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -193,10 +174,6 @@ export function reportFirestoreError(
   return classified;
 }
 
-/**
- * Validasi awal koneksi ke server Cloud Firestore saat aplikasi dimuat.
- * Jika aturan keamanan menolak `test/connection`, server tetap dianggap terjangkau.
- */
 export async function testFirestoreConnection(): Promise<{
   reachable: boolean;
   offline: boolean;
@@ -207,10 +184,7 @@ export async function testFirestoreConnection(): Promise<{
   } catch (error) {
     const code = (extractFirebaseErrorCode(error) ?? '').toLowerCase();
     const message = error instanceof Error ? error.message.toLowerCase() : '';
-    if (
-      code.includes('permission-denied') ||
-      message.includes('missing or insufficient permissions')
-    ) {
+    if (code.includes('permission-denied') || message.includes('missing or insufficient permissions')) {
       return { reachable: true, offline: false };
     }
     if (
@@ -218,9 +192,6 @@ export async function testFirestoreConnection(): Promise<{
       code.includes('unavailable') ||
       code.includes('deadline-exceeded')
     ) {
-      console.error(
-        'Firestore connection check: client is offline. Periksa koneksi internet atau konfigurasi Firebase.'
-      );
       return { reachable: false, offline: true };
     }
     return { reachable: true, offline: false };
