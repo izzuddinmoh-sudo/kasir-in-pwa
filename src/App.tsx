@@ -30,6 +30,7 @@ import {
   saveAppState,
 } from './lib/db';
 import {
+  deleteTenantDocument,
   flushOfflineQueue,
   pullTenantCollection,
   queueTenantMutation,
@@ -183,6 +184,16 @@ function mergeByUpdatedAt<T extends { id: string; updatedAt?: string }>(
   return Array.from(map.values());
 }
 
+function isPendingDeleteQueueEntry(
+  entry: { synced?: boolean; collection?: string; payload?: Record<string, unknown> },
+  collectionName: 'items' | 'ingredients'
+): boolean {
+  if (entry.synced || entry.collection !== collectionName) return false;
+  const p = entry.payload;
+  if (!p) return false;
+  return p.__op === 'delete' || p.deleted === true;
+}
+
 function appendAudit(
   state: AppState,
   action: AuditLog['action'],
@@ -316,19 +327,33 @@ export default function App() {
 
     let active = true;
 
-    const applyRemoteItems = (remoteItems: MenuItem[]) => {
+    const applyRemoteItems = async (remoteItems: MenuItem[]) => {
       if (!active) return;
+      const queue = await getOfflineQueue();
+      const pendingDeleteIds = new Set(
+        queue
+          .filter((q) => isPendingDeleteQueueEntry(q, 'items'))
+          .map((q) => q.docId)
+      );
+      const filteredRemote = remoteItems.filter((r) => !pendingDeleteIds.has(r.id));
       setState((prev) => ({
         ...prev,
-        items: mergeByUpdatedAt(prev.items, remoteItems),
+        items: mergeByUpdatedAt(prev.items, filteredRemote),
       }));
     };
 
-    const applyRemoteIngredients = (remoteIngredients: AppState['ingredients'][number][]) => {
+    const applyRemoteIngredients = async (remoteIngredients: AppState['ingredients'][number][]) => {
       if (!active) return;
+      const queue = await getOfflineQueue();
+      const pendingDeleteIds = new Set(
+        queue
+          .filter((q) => isPendingDeleteQueueEntry(q, 'ingredients'))
+          .map((q) => q.docId)
+      );
+      const filteredRemote = remoteIngredients.filter((r) => !pendingDeleteIds.has(r.id));
       setState((prev) => ({
         ...prev,
-        ingredients: mergeByUpdatedAt(prev.ingredients, remoteIngredients),
+        ingredients: mergeByUpdatedAt(prev.ingredients, filteredRemote),
       }));
     };
 
@@ -338,8 +363,8 @@ export default function App() {
           pullTenantCollection<MenuItem>(effectiveTenantId, 'items'),
           pullTenantCollection<AppState['ingredients'][number]>(effectiveTenantId, 'ingredients'),
         ]);
-        if (itemsFromServer.length > 0) applyRemoteItems(itemsFromServer);
-        if (ingredientsFromServer.length > 0) applyRemoteIngredients(ingredientsFromServer);
+        if (itemsFromServer.length > 0) await applyRemoteItems(itemsFromServer);
+        if (ingredientsFromServer.length > 0) await applyRemoteIngredients(ingredientsFromServer);
       } catch {
         // Fallback ke listener onSnapshot
       }
@@ -348,14 +373,18 @@ export default function App() {
     const unsubItems = subscribeTenantCollection<MenuItem>(
       effectiveTenantId,
       'items',
-      applyRemoteItems,
+      (remoteItems) => {
+        void applyRemoteItems(remoteItems);
+      },
       (msg) => toast(`Sync barang gagal: ${msg}`)
     );
 
     const unsubIngredients = subscribeTenantCollection<AppState['ingredients'][number]>(
       effectiveTenantId,
       'ingredients',
-      applyRemoteIngredients,
+      (remoteIngredients) => {
+        void applyRemoteIngredients(remoteIngredients);
+      },
       (msg) => toast(`Sync bahan gagal: ${msg}`)
     );
 
@@ -625,20 +654,55 @@ export default function App() {
 
       const flushRes = await flushOfflineQueue(tenantId);
 
-      // Tarik data terbaru dari server saat sync/refresh paksa
+      // Tarik data terbaru dari server saat sync/refresh paksa (acuan utama server)
       try {
+        const freshQueue = await getOfflineQueue();
+        const pendingDeleteItemIds = new Set(
+          freshQueue
+            .filter((q) => isPendingDeleteQueueEntry(q, 'items'))
+            .map((q) => q.docId)
+        );
+        const pendingDeleteIngIds = new Set(
+          freshQueue
+            .filter((q) => isPendingDeleteQueueEntry(q, 'ingredients'))
+            .map((q) => q.docId)
+        );
+        const pendingUpsertItemIds = new Set(
+          freshQueue
+            .filter((q) => !q.synced && q.collection === 'items' && !isPendingDeleteQueueEntry(q, 'items'))
+            .map((q) => q.docId)
+        );
+        const pendingUpsertIngIds = new Set(
+          freshQueue
+            .filter(
+              (q) => !q.synced && q.collection === 'ingredients' && !isPendingDeleteQueueEntry(q, 'ingredients')
+            )
+            .map((q) => q.docId)
+        );
+
         const [remoteItems, remoteIngredients] = await Promise.all([
           pullTenantCollection<MenuItem>(tenantId, 'items'),
           pullTenantCollection<AppState['ingredients'][number]>(tenantId, 'ingredients'),
         ]);
-        setState((prev) => ({
-          ...prev,
-          items: remoteItems.length > 0 ? mergeByUpdatedAt(prev.items, remoteItems) : prev.items,
-          ingredients:
-            remoteIngredients.length > 0
-              ? mergeByUpdatedAt(prev.ingredients, remoteIngredients)
-              : prev.ingredients,
-        }));
+
+        setState((prev) => {
+          const serverItems = remoteItems.filter((it) => !pendingDeleteItemIds.has(it.id));
+          const keptLocalItems = prev.items.filter((it) => pendingUpsertItemIds.has(it.id));
+          const nextItems = mergeByUpdatedAt(serverItems, keptLocalItems);
+
+          const serverIngs = remoteIngredients.filter((ing) => !pendingDeleteIngIds.has(ing.id));
+          const keptLocalIngs = prev.ingredients.filter((ing) => pendingUpsertIngIds.has(ing.id));
+          const nextIngredients =
+            remoteIngredients.length > 0 || pendingDeleteIngIds.size > 0
+              ? mergeByUpdatedAt(serverIngs, keptLocalIngs)
+              : prev.ingredients;
+
+          return {
+            ...prev,
+            items: nextItems,
+            ingredients: nextIngredients,
+          };
+        });
       } catch {
         // Abaikan jika gagal pull saat offline
       }
@@ -2306,16 +2370,36 @@ export default function App() {
                     }));
                   },
                   onDeleteIngredient: (id) => {
+                    const target = stateRef.current.ingredients.find((i) => i.id === id);
                     setState((prev) => ({
                       ...prev,
                       ingredients: prev.ingredients.filter((i) => i.id !== id),
                     }));
+                    void deleteTenantDocument(effectiveTenantId, 'ingredients', id)
+                      .then(async (status) => {
+                        await refreshQueueCount();
+                        if (status === 'deleted') {
+                          toast(`Bahan "${target?.name || id}" terhapus dari Firestore.`);
+                        } else {
+                          toast(`Penghapusan "${target?.name || id}" masuk antrean offline.`);
+                        }
+                      })
+                      .catch(() => {
+                        toast('Gagal menghapus bahan di Firestore.');
+                      });
                   },
                   onSaveFinishedItem: (payload) => {
                     const nowIso = new Date().toISOString();
                     if (payload.id) {
                       const current = stateRef.current.items.find((it) => it.id === payload.id);
-                      const updated = current ? { ...current, ...payload, updatedAt: nowIso } : null;
+                      const updated = current
+                        ? {
+                            ...current,
+                            ...payload,
+                            has_drink_modifiers: Boolean(payload.has_drink_modifiers),
+                            updatedAt: nowIso,
+                          }
+                        : null;
                       if (updated) {
                         void syncDocWithStatus(
                           'items',
@@ -2327,7 +2411,14 @@ export default function App() {
                       setState((prev) => ({
                         ...prev,
                         items: prev.items.map((it) =>
-                          it.id === payload.id ? { ...it, ...payload, updatedAt: nowIso } : it
+                          it.id === payload.id
+                            ? {
+                                ...it,
+                                ...payload,
+                                has_drink_modifiers: Boolean(payload.has_drink_modifiers),
+                                updatedAt: nowIso,
+                              }
+                            : it
                         ),
                       }));
                       return;
@@ -2335,21 +2426,21 @@ export default function App() {
                     const newItem: MenuItem = {
                       id: `item_${Date.now()}`,
                       name: payload.name,
-                      sku: payload.sku,
-                      barcode: payload.barcode,
+                      sku: payload.sku || '',
+                      barcode: payload.barcode || '',
                       category: payload.category,
                       station: payload.station,
                       stock_type: 'finished',
                       unit: payload.unit,
                       sell_price: payload.sell_price,
-                      taxMode: payload.taxMode,
+                      ...(payload.taxMode ? { taxMode: payload.taxMode } : {}),
                       stock: payload.stock,
                       min_stock: payload.min_stock,
                       batch_stock: 0,
                       avg_cost_per_unit: payload.avg_cost_per_unit,
                       recipe: [],
-                      has_drink_modifiers: payload.has_drink_modifiers,
-                      imageUrl: payload.imageUrl,
+                      has_drink_modifiers: Boolean(payload.has_drink_modifiers),
+                      ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
                       updatedAt: nowIso,
                     };
                     void syncDocWithStatus(
@@ -2410,10 +2501,23 @@ export default function App() {
                     }));
                   },
                   onDeleteItem: (id) => {
+                    const target = stateRef.current.items.find((i) => i.id === id);
                     setState((prev) => ({
                       ...prev,
                       items: prev.items.filter((i) => i.id !== id),
                     }));
+                    void deleteTenantDocument(effectiveTenantId, 'items', id)
+                      .then(async (status) => {
+                        await refreshQueueCount();
+                        if (status === 'deleted') {
+                          toast(`Barang "${target?.name || id}" terhapus dari Firestore.`);
+                        } else {
+                          toast(`Penghapusan "${target?.name || id}" masuk antrean offline.`);
+                        }
+                      })
+                      .catch(() => {
+                        toast('Gagal menghapus barang di Firestore.');
+                      });
                   },
                   onSaveCategory: (payload) => {
                     setState((prev) => {
@@ -2478,8 +2582,8 @@ export default function App() {
                       batch_stock: 0,
                       avg_cost_per_unit: 0,
                       recipe: payload.recipe,
-                      has_drink_modifiers: payload.has_drink_modifiers,
-                      imageUrl: payload.imageUrl,
+                      has_drink_modifiers: Boolean(payload.has_drink_modifiers),
+                      ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
                       updatedAt: nowIso,
                     };
                     void syncDocWithStatus(
@@ -2605,7 +2709,7 @@ export default function App() {
                       bundle_pricing_mode: payload.pricingMode,
                       bundle_discount_pct: payload.discountPct,
                       bundle_items: payload.bundle_items,
-                      imageUrl: payload.imageUrl,
+                      ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
                       updatedAt: nowIso,
                     };
                     void syncDocWithStatus(
