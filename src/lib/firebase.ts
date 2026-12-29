@@ -40,6 +40,14 @@ export const firebaseApp =
 export const db = getFirestore(firebaseApp);
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId ?? DEFAULT_PROJECT_ID;
 
+export type TenantCollectionName =
+  | 'items'
+  | 'ingredients'
+  | 'transactions'
+  | 'supplier_purchases'
+  | 'finance_entries'
+  | 'cash_movements';
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -74,7 +82,7 @@ export interface FriendlyFirestoreError {
 
 export interface TenantMutationInput {
   tenantId: string;
-  collectionName: string;
+  collectionName: TenantCollectionName | string;
   docId: string;
   payload: Record<string, unknown>;
 }
@@ -262,7 +270,7 @@ export async function queueTenantMutation(
 
 export async function deleteTenantDocument(
   tenantId: string,
-  collectionName: 'items' | 'ingredients' | 'transactions',
+  collectionName: TenantCollectionName,
   docId: string
 ): Promise<'deleted' | 'queued'> {
   const path = `tenants/${tenantId}/${collectionName}/${docId}`;
@@ -345,9 +353,11 @@ export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueRes
   };
 }
 
-export function subscribeTenantCollection<T extends { id: string; updatedAt?: string; deleted?: boolean }>(
+export function subscribeTenantCollection<
+  T extends { id: string; updatedAt?: string; deleted?: boolean },
+>(
   tenantId: string,
-  collectionName: 'items' | 'ingredients',
+  collectionName: TenantCollectionName,
   onData: (rows: T[]) => void,
   onError?: (msg: string) => void
 ): Unsubscribe {
@@ -371,10 +381,9 @@ export function subscribeTenantCollection<T extends { id: string; updatedAt?: st
   );
 }
 
-export async function pullTenantCollection<T extends { id: string; updatedAt?: string; deleted?: boolean }>(
-  tenantId: string,
-  collectionName: 'items' | 'ingredients'
-): Promise<T[]> {
+export async function pullTenantCollection<
+  T extends { id: string; updatedAt?: string; deleted?: boolean },
+>(tenantId: string, collectionName: TenantCollectionName): Promise<T[]> {
   const colRef = collection(db, 'tenants', tenantId, collectionName);
   try {
     const snap = await getDocsFromServer(colRef);
