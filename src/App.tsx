@@ -1306,8 +1306,9 @@ export default function App() {
               Siap melayani shift hari ini.
             </h1>
             <p className="text-[12px] text-white/80 mt-1">
-              Pilih posisi staf dan masukkan kode khusus untuk membuka kasir.
-            </p>
+  Pilih posisi staf &amp; kode khusus untuk masuk ke sistem operasional.
+</p>
+
           </div>
         </div>
 
