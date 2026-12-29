@@ -161,6 +161,9 @@ interface ManagementViewsProps {
   handlers: ManagementHandlers;
 }
 
+const MODAL_FOOTER_CLASS =
+  'px-5 pt-3 pb-9 sm:pb-3.5 border-t border-[#E4E6E2] bg-white flex gap-2 shrink-0 relative z-10';
+
 const channelBadgeText = (item: MenuItem, ch: 'grabfood' | 'gofood' | 'shopeefood') => {
   const rule = item.channel_pricing?.[ch];
   if (!rule) return '+0%';
@@ -382,7 +385,9 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
     } else {
       setEditingRecipe(null);
       setRecName('');
-      setRecCategory(state.categories.find((c) => c.slug === 'eskop')?.slug || state.categories[0]?.slug || 'eskop');
+      setRecCategory(
+        state.categories.find((c) => c.slug === 'eskop')?.slug || state.categories[0]?.slug || 'eskop'
+      );
       setRecStation('bar');
       setRecUnit('cup');
       setRecPrice('');
@@ -409,7 +414,9 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
     } else {
       setEditingBundle(null);
       setBndName('');
-      setBndCategory(state.categories.find((c) => c.slug === 'food')?.slug || state.categories[0]?.slug || 'food');
+      setBndCategory(
+        state.categories.find((c) => c.slug === 'food')?.slug || state.categories[0]?.slug || 'food'
+      );
       setBndStation('kitchen');
       setBndMode('discount_pct');
       setBndFixedPrice('');
@@ -828,7 +835,9 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
                     <th className="py-3 px-3 text-right">Stok</th>
                     <th className="py-3 px-3 text-right">Min. Stok</th>
                     <th className="py-3 px-3 text-right">Harga Lama → Baru</th>
-                    <th className="py-3 px-3 text-right">HPP Aktif ({state.settings.costMethod === 'latest' ? 'Baru' : 'Avg'})</th>
+                    <th className="py-3 px-3 text-right">
+                      HPP Aktif ({state.settings.costMethod === 'latest' ? 'Baru' : 'Avg'})
+                    </th>
                     <th className="py-3 px-4 text-right">Aksi</th>
                   </tr>
                 </thead>
@@ -967,88 +976,6 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
             </div>
           </div>
         </>
-      )}
-
-      {/* ================ MODAL EDIT NAMA & DETAIL BAHAN BAKU ================ */}
-      {editIngTarget && (
-        <div className="fixed inset-0 z-[75] bg-black/45 flex items-center justify-center p-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const trimmed = editIngTarget.name.trim();
-              if (!trimmed) return;
-              handlers.onUpdateIngredient?.(editIngTarget.id, {
-                name: trimmed,
-                unit: editIngTarget.unit.trim() || 'g',
-                min_stock: Math.max(0, parseNumericInput(editIngTarget.minStock)),
-                sku: editIngTarget.sku.trim() || undefined,
-              });
-              setEditIngTarget(null);
-              flash('Nama / detail bahan baku diperbarui.');
-            }}
-            className="bg-white w-full max-w-sm rounded-2xl border border-[#E4E6E2] p-5 space-y-3 text-[13px]"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-[15px]">Edit Bahan Baku</h3>
-              <button type="button" onClick={() => setEditIngTarget(null)}>
-                <X className="w-4 h-4 text-[#565E59]" />
-              </button>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Nama Bahan Baku</label>
-              <input
-                required
-                autoFocus
-                value={editIngTarget.name}
-                onChange={(e) => setEditIngTarget({ ...editIngTarget, name: e.target.value })}
-                className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block font-semibold mb-1">Satuan</label>
-                <input
-                  value={editIngTarget.unit}
-                  onChange={(e) => setEditIngTarget({ ...editIngTarget, unit: e.target.value })}
-                  className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Min. Stok</label>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  value={editIngTarget.minStock}
-                  onChange={(e) => setEditIngTarget({ ...editIngTarget, minStock: e.target.value })}
-                  className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] tabular-nums"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">SKU (opsional)</label>
-              <input
-                value={editIngTarget.sku}
-                onChange={(e) => setEditIngTarget({ ...editIngTarget, sku: e.target.value })}
-                className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
-              />
-            </div>
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setEditIngTarget(null)}
-                className="flex-1 min-h-[40px] rounded-xl border border-[#D4D8D1] font-semibold"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="flex-1 min-h-[40px] rounded-xl bg-[#1B4332] text-white font-bold"
-              >
-                Simpan
-              </button>
-            </div>
-          </form>
-        </div>
       )}
 
       {/* ================ STOK OPNAME ================ */}
@@ -1643,9 +1570,9 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
               setItemModalOpen(false);
               flash(editingItem ? 'Barang berhasil diperbarui.' : 'Barang jadi ditambahkan.');
             }}
-            className="bg-white w-full sm:max-w-md max-h-[90vh] rounded-t-2xl sm:rounded-2xl border border-[#E4E6E2] flex flex-col overflow-hidden"
+            className="bg-white w-full sm:max-w-md max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border border-[#E4E6E2] flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-[#E4E6E2] flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-[#E4E6E2] flex items-center justify-between shrink-0">
               <h3 className="font-bold text-[16px]">
                 {editingItem ? 'Edit Barang Jadi' : 'Tambah Barang Jadi'}
               </h3>
@@ -1828,17 +1755,17 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
                 </div>
               </div>
             </div>
-            <div className="px-5 py-3.5 border-t border-[#E4E6E2] flex gap-2">
+            <div className={MODAL_FOOTER_CLASS}>
               <button
                 type="button"
                 onClick={() => setItemModalOpen(false)}
-                className="flex-1 min-h-[42px] rounded-xl border border-[#D4D8D1] font-semibold"
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[42px] rounded-xl bg-[#1B4332] text-white font-bold"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
               >
                 Simpan
               </button>
@@ -1891,13 +1818,95 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
               <button
                 type="button"
                 onClick={() => setCatModalOpen(false)}
-                className="flex-1 min-h-[40px] rounded-xl border border-[#D4D8D1] font-semibold"
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[40px] rounded-xl bg-[#1B4332] text-white font-bold"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
+              >
+                Simpan
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Ingredient Modal */}
+      {editIngTarget && (
+        <div className="fixed inset-0 z-[75] bg-black/45 flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = editIngTarget.name.trim();
+              if (!trimmed) return;
+              handlers.onUpdateIngredient?.(editIngTarget.id, {
+                name: trimmed,
+                unit: editIngTarget.unit.trim() || 'g',
+                min_stock: Math.max(0, parseNumericInput(editIngTarget.minStock)),
+                sku: editIngTarget.sku.trim() || undefined,
+              });
+              setEditIngTarget(null);
+              flash('Nama / detail bahan baku diperbarui.');
+            }}
+            className="bg-white w-full max-w-sm rounded-2xl border border-[#E4E6E2] p-5 space-y-3 text-[13px]"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-[15px]">Edit Bahan Baku</h3>
+              <button type="button" onClick={() => setEditIngTarget(null)}>
+                <X className="w-4 h-4 text-[#565E59]" />
+              </button>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Nama Bahan Baku</label>
+              <input
+                required
+                autoFocus
+                value={editIngTarget.name}
+                onChange={(e) => setEditIngTarget({ ...editIngTarget, name: e.target.value })}
+                className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block font-semibold mb-1">Satuan</label>
+                <input
+                  value={editIngTarget.unit}
+                  onChange={(e) => setEditIngTarget({ ...editIngTarget, unit: e.target.value })}
+                  className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Min. Stok</label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={editIngTarget.minStock}
+                  onChange={(e) => setEditIngTarget({ ...editIngTarget, minStock: e.target.value })}
+                  className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] tabular-nums"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">SKU (opsional)</label>
+              <input
+                value={editIngTarget.sku}
+                onChange={(e) => setEditIngTarget({ ...editIngTarget, sku: e.target.value })}
+                className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditIngTarget(null)}
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
               >
                 Simpan
               </button>
@@ -1985,13 +1994,13 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
               <button
                 type="button"
                 onClick={() => setIngModalOpen(false)}
-                className="flex-1 min-h-[40px] rounded-xl border border-[#D4D8D1] font-semibold"
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[40px] rounded-xl bg-[#1B4332] text-white font-bold"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
               >
                 Simpan
               </button>
@@ -2023,7 +2032,7 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
             activeUnit.toLowerCase() !== restockTarget.unit.toLowerCase() || convFactor !== 1;
 
           return (
-            <div className="fixed inset-0 z-[70] bg-black/45 flex items-center justify-center p-4">
+            <div className="fixed inset-0 z-[70] bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -2052,182 +2061,189 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
                   setRestockTarget(null);
                   flash('Restok tersimpan & HPP diperbarui sesuai metode pilihan.');
                 }}
-                className="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-[#E4E6E2] p-5 space-y-3 text-[13px]"
+                className="bg-white w-full sm:max-w-md max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border border-[#E4E6E2] flex flex-col overflow-hidden text-[13px]"
               >
-                <h3 className="font-bold text-[16px]">Restok · {restockTarget.name}</h3>
-                <div className="text-[12px] text-[#565E59] tabular-nums">
-                  Stok saat ini:{' '}
-                  <strong>
-                    {restockTarget.oldQty} {restockTarget.unit}
-                  </strong>{' '}
-                  · HPP aktif:{' '}
-                  <strong>
-                    {formatRupiah(restockTarget.oldAvgCost)}/{restockTarget.unit}
-                  </strong>
+                <div className="px-5 py-4 border-b border-[#E4E6E2] flex items-center justify-between shrink-0">
+                  <h3 className="font-bold text-[16px]">Restok · {restockTarget.name}</h3>
+                  <button type="button" onClick={() => setRestockTarget(null)}>
+                    <X className="w-4 h-4 text-[#565E59]" />
+                  </button>
                 </div>
+                <div className="p-5 overflow-y-auto space-y-3">
+                  <div className="text-[12px] text-[#565E59] tabular-nums">
+                    Stok saat ini:{' '}
+                    <strong>
+                      {restockTarget.oldQty} {restockTarget.unit}
+                    </strong>{' '}
+                    · HPP aktif:{' '}
+                    <strong>
+                      {formatRupiah(restockTarget.oldAvgCost)}/{restockTarget.unit}
+                    </strong>
+                  </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Harga Lama (Rp/{restockTarget.unit})
-                    </label>
-                    <input
-                      readOnly
-                      tabIndex={-1}
-                      value={formatThousandsInput(String(Math.round(restockTarget.oldUnitCost)))}
-                      className="w-full h-10 px-3 rounded-xl border border-[#E4E6E2] bg-[#F6F7F5] text-[#565E59] tabular-nums cursor-default"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Harga Baru / {activeUnit} (Rp)
-                    </label>
-                    <input
-                      required
-                      type="text"
-                      inputMode="numeric"
-                      value={restockUnitPrice}
-                      onChange={(e) => setRestockUnitPrice(formatThousandsInput(e.target.value))}
-                      placeholder="0"
-                      className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] font-semibold tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block font-semibold mb-1">Jumlah</label>
-                    <input
-                      required
-                      type="number"
-                      step="any"
-                      inputMode="decimal"
-                      value={restockQty}
-                      onChange={(e) => setRestockQty(e.target.value)}
-                      placeholder="0"
-                      className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Satuan Beli</label>
-                    <select
-                      value={activeUnit}
-                      onChange={(e) => {
-                        const nextU = e.target.value;
-                        setRestockUnit(nextU);
-                        setRestockConv(
-                          String(getDefaultConversionFactor(nextU, restockTarget.unit))
-                        );
-                      }}
-                      className="w-full h-10 px-2 rounded-xl border border-[#D4D8D1] bg-white font-medium"
-                    >
-                      {unitOptions.map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Metode HPP</label>
-                    <select
-                      value={restockCostMethod}
-                      onChange={(e) => setRestockCostMethod(e.target.value as CostMethod)}
-                      className="w-full h-10 px-2 rounded-xl border border-[#D4D8D1] bg-white text-[12px] font-medium"
-                    >
-                      <option value="latest">Harga Baru</option>
-                      <option value="average">Moving Avg</option>
-                    </select>
-                  </div>
-                </div>
-
-                {showConversion && (
-                  <div className="p-2.5 rounded-xl bg-[#FAFBFA] border border-[#E4E6E2] flex items-center justify-between gap-2 text-[12px]">
-                    <span className="text-[#565E59]">Konversi opsional: 1 {activeUnit} =</span>
-                    <div className="flex items-center gap-1.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        Harga Lama (Rp/{restockTarget.unit})
+                      </label>
                       <input
+                        readOnly
+                        tabIndex={-1}
+                        value={formatThousandsInput(String(Math.round(restockTarget.oldUnitCost)))}
+                        className="w-full h-10 px-3 rounded-xl border border-[#E4E6E2] bg-[#F6F7F5] text-[#565E59] tabular-nums cursor-default"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        Harga Baru / {activeUnit} (Rp)
+                      </label>
+                      <input
+                        required
+                        type="text"
+                        inputMode="numeric"
+                        value={restockUnitPrice}
+                        onChange={(e) => setRestockUnitPrice(formatThousandsInput(e.target.value))}
+                        placeholder="0"
+                        className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] font-semibold tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block font-semibold mb-1">Jumlah</label>
+                      <input
+                        required
                         type="number"
                         step="any"
                         inputMode="decimal"
-                        value={restockConv}
-                        onChange={(e) => setRestockConv(e.target.value)}
-                        className="w-20 h-8 px-2 text-right rounded-lg border border-[#D4D8D1] bg-white tabular-nums font-semibold"
+                        value={restockQty}
+                        onChange={(e) => setRestockQty(e.target.value)}
+                        placeholder="0"
+                        className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] tabular-nums"
                       />
-                      <span className="font-semibold text-[#141715]">{restockTarget.unit}</span>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Satuan Beli</label>
+                      <select
+                        value={activeUnit}
+                        onChange={(e) => {
+                          const nextU = e.target.value;
+                          setRestockUnit(nextU);
+                          setRestockConv(
+                            String(getDefaultConversionFactor(nextU, restockTarget.unit))
+                          );
+                        }}
+                        className="w-full h-10 px-2 rounded-xl border border-[#D4D8D1] bg-white font-medium"
+                      >
+                        {unitOptions.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Metode HPP</label>
+                      <select
+                        value={restockCostMethod}
+                        onChange={(e) => setRestockCostMethod(e.target.value as CostMethod)}
+                        className="w-full h-10 px-2 rounded-xl border border-[#D4D8D1] bg-white text-[12px] font-medium"
+                      >
+                        <option value="latest">Harga Baru</option>
+                        <option value="average">Moving Avg</option>
+                      </select>
                     </div>
                   </div>
-                )}
 
-                <div className="p-3.5 rounded-xl bg-[#F6F7F5] border border-[#E4E6E2] tabular-nums space-y-1.5">
-                  <div className="flex justify-between">
-                    <span className="text-[#565E59]">Total Harga Otomatis</span>
-                    <span className="font-bold text-accent text-[14px]">
-                      {formatRupiah(preview.totalCost)}
-                    </span>
-                  </div>
-                  {showConversion && qn > 0 && (
-                    <div className="flex justify-between text-[12px]">
-                      <span className="text-[#565E59]">Stok Masuk (Konversi)</span>
-                      <span className="font-semibold text-[#141715]">
-                        +{Number(preview.baseQtyAdded.toFixed(3))} {restockTarget.unit} (
-                        {formatRupiah(preview.unitCostPerBase)}/{restockTarget.unit})
-                      </span>
+                  {showConversion && (
+                    <div className="p-2.5 rounded-xl bg-[#FAFBFA] border border-[#E4E6E2] flex items-center justify-between gap-2 text-[12px]">
+                      <span className="text-[#565E59]">Konversi opsional: 1 {activeUnit} =</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          step="any"
+                          inputMode="decimal"
+                          value={restockConv}
+                          onChange={(e) => setRestockConv(e.target.value)}
+                          className="w-20 h-8 px-2 text-right rounded-lg border border-[#D4D8D1] bg-white tabular-nums font-semibold"
+                        />
+                        <span className="font-semibold text-[#141715]">{restockTarget.unit}</span>
+                      </div>
                     </div>
                   )}
-                  <div className="flex justify-between text-[12px]">
-                    <span className="text-[#565E59]">
-                      Harga Lama → Harga Baru/{restockTarget.unit}
-                    </span>
-                    <span>
-                      <span className="line-through text-[#7A827D] mr-1">
-                        {formatRupiah(restockTarget.oldUnitCost)}
-                      </span>
-                      <span className="font-semibold text-[#141715]">
-                        {un > 0 ? formatRupiah(preview.unitCostPerBase) : '-'}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-[12px] pt-1 border-t border-[#E4E6E2]">
-                    <span className="text-[#565E59]">
-                      Pratinjau HPP Baru (
-                      {restockCostMethod === 'latest' ? 'Harga Baru' : 'Moving Avg'})
-                    </span>
-                    <span className="font-bold text-[#141715]">
-                      {formatRupiah(preview.nextEffectiveHpp)}/{restockTarget.unit}
-                      {qn > 0 && un > 0 && preview.diffHpp !== 0 && (
-                        <span
-                          className={`ml-1 text-[11px] font-semibold ${
-                            preview.diffHpp > 0 ? 'text-[#991B1B]' : 'text-[#166534]'
-                          }`}
-                        >
-                          ({preview.diffHpp > 0 ? '+' : ''}
-                          {formatRupiah(preview.diffHpp)})
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                </div>
 
-                <div>
-                  <label className="block font-semibold mb-1">Catatan / Riwayat (opsional)</label>
-                  <input
-                    value={restockNote}
-                    onChange={(e) => setRestockNote(e.target.value)}
-                    placeholder="Nama supplier / no. nota"
-                    className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
-                  />
+                  <div className="p-3.5 rounded-xl bg-[#F6F7F5] border border-[#E4E6E2] tabular-nums space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-[#565E59]">Total Harga Otomatis</span>
+                      <span className="font-bold text-accent text-[14px]">
+                        {formatRupiah(preview.totalCost)}
+                      </span>
+                    </div>
+                    {showConversion && qn > 0 && (
+                      <div className="flex justify-between text-[12px]">
+                        <span className="text-[#565E59]">Stok Masuk (Konversi)</span>
+                        <span className="font-semibold text-[#141715]">
+                          +{Number(preview.baseQtyAdded.toFixed(3))} {restockTarget.unit} (
+                          {formatRupiah(preview.unitCostPerBase)}/{restockTarget.unit})
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-[12px]">
+                      <span className="text-[#565E59]">
+                        Harga Lama → Harga Baru/{restockTarget.unit}
+                      </span>
+                      <span>
+                        <span className="line-through text-[#7A827D] mr-1">
+                          {formatRupiah(restockTarget.oldUnitCost)}
+                        </span>
+                        <span className="font-semibold text-[#141715]">
+                          {un > 0 ? formatRupiah(preview.unitCostPerBase) : '-'}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[12px] pt-1 border-t border-[#E4E6E2]">
+                      <span className="text-[#565E59]">
+                        Pratinjau HPP Baru (
+                        {restockCostMethod === 'latest' ? 'Harga Baru' : 'Moving Avg'})
+                      </span>
+                      <span className="font-bold text-[#141715]">
+                        {formatRupiah(preview.nextEffectiveHpp)}/{restockTarget.unit}
+                        {qn > 0 && un > 0 && preview.diffHpp !== 0 && (
+                          <span
+                            className={`ml-1 text-[11px] font-semibold ${
+                              preview.diffHpp > 0 ? 'text-[#991B1B]' : 'text-[#166534]'
+                            }`}
+                          >
+                            ({preview.diffHpp > 0 ? '+' : ''}
+                            {formatRupiah(preview.diffHpp)})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">Catatan / Riwayat (opsional)</label>
+                    <input
+                      value={restockNote}
+                      onChange={(e) => setRestockNote(e.target.value)}
+                      placeholder="Nama supplier / no. nota"
+                      className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
+                    />
+                  </div>
                 </div>
-                <div className="flex gap-2 pt-1">
+                <div className={MODAL_FOOTER_CLASS}>
                   <button
                     type="button"
                     onClick={() => setRestockTarget(null)}
-                    className="flex-1 min-h-[40px] rounded-xl border border-[#D4D8D1] font-semibold"
+                    className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 min-h-[40px] rounded-xl bg-accent text-white font-bold"
+                    className="flex-1 h-11 rounded-xl bg-accent text-white font-bold whitespace-nowrap"
                   >
                     Simpan Restok
                   </button>
@@ -2271,13 +2287,13 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
               <button
                 type="button"
                 onClick={() => setMinStockTarget(null)}
-                className="flex-1 min-h-[40px] rounded-xl border border-[#D4D8D1] font-semibold"
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[40px] rounded-xl bg-[#1B4332] text-white font-bold"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
               >
                 Simpan
               </button>
@@ -2316,9 +2332,9 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
               setRecipeModalOpen(false);
               flash(editingRecipe ? 'Resep diperbarui.' : 'Menu racikan ditambahkan.');
             }}
-            className="bg-white w-full sm:max-w-lg max-h-[92vh] rounded-t-2xl sm:rounded-2xl border border-[#E4E6E2] flex flex-col overflow-hidden"
+            className="bg-white w-full sm:max-w-lg max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border border-[#E4E6E2] flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-[#E4E6E2] flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-[#E4E6E2] flex items-center justify-between shrink-0">
               <h3 className="font-bold text-[16px]">
                 {editingRecipe ? 'Edit Menu Racikan' : '+ Menu Racikan'}
               </h3>
@@ -2470,17 +2486,17 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
                 <span className="font-bold text-[#1B4332]">{formatRupiah(recPreviewHpp)}</span>
               </div>
             </div>
-            <div className="px-5 py-3.5 border-t border-[#E4E6E2] flex gap-2">
+            <div className={MODAL_FOOTER_CLASS}>
               <button
                 type="button"
                 onClick={() => setRecipeModalOpen(false)}
-                className="flex-1 min-h-[42px] rounded-xl border border-[#D4D8D1] font-semibold"
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[42px] rounded-xl bg-[#1B4332] text-white font-bold"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
               >
                 Simpan Resep
               </button>
@@ -2548,13 +2564,13 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
               <button
                 type="button"
                 onClick={() => setProduceTarget(null)}
-                className="flex-1 min-h-[40px] rounded-xl border border-[#D4D8D1] font-semibold"
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[40px] rounded-xl bg-[#1B4332] text-white font-bold"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
               >
                 Proses Produksi
               </button>
@@ -2594,9 +2610,9 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
               setBundleModalOpen(false);
               flash(editingBundle ? 'Bundling diperbarui.' : 'Bundling menu ditambahkan.');
             }}
-            className="bg-white w-full sm:max-w-lg max-h-[92vh] rounded-t-2xl sm:rounded-2xl border border-[#E4E6E2] flex flex-col overflow-hidden"
+            className="bg-white w-full sm:max-w-lg max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border border-[#E4E6E2] flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-[#E4E6E2] flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-[#E4E6E2] flex items-center justify-between shrink-0">
               <h3 className="font-bold text-[16px]">
                 {editingBundle ? 'Edit Bundling Menu' : '+ Bundling Menu'}
               </h3>
@@ -2697,3 +2713,333 @@ export const ManagementViews: React.FC<ManagementViewsProps> = ({ route, state, 
                         className="w-16 h-10 px-2 text-right rounded-xl border border-[#D4D8D1] tabular-nums"
                       />
                       <button
+                        type="button"
+                        onClick={() => setBndLines((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-[#991B1B] p-1"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex rounded-xl border border-[#E4E6E2] p-0.5 bg-[#F6F7F5]">
+                <button
+                  type="button"
+                  onClick={() => setBndMode('fixed')}
+                  className={`flex-1 py-2 text-[12px] font-semibold rounded-lg ${
+                    bndMode === 'fixed' ? 'bg-white shadow-xs text-[#141715]' : 'text-[#565E59]'
+                  }`}
+                >
+                  Harga Paket Tetap
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBndMode('discount_pct')}
+                  className={`flex-1 py-2 text-[12px] font-semibold rounded-lg ${
+                    bndMode === 'discount_pct'
+                      ? 'bg-white shadow-xs text-[#141715]'
+                      : 'text-[#565E59]'
+                  }`}
+                >
+                  Diskon % dari Normal
+                </button>
+              </div>
+
+              {bndMode === 'fixed' ? (
+                <div>
+                  <label className="block font-semibold mb-1">Harga Paket (Rp)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={bndFixedPrice}
+                    onChange={(e) => setBndFixedPrice(formatThousandsInput(e.target.value))}
+                    placeholder="0"
+                    className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] tabular-nums"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-semibold mb-1">Persentase Diskon (%)</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={bndDiscountPct}
+                    onChange={(e) => setBndDiscountPct(e.target.value)}
+                    placeholder="0"
+                    className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] tabular-nums"
+                  />
+                </div>
+              )}
+
+              <div className="p-3 rounded-xl bg-[#F6F7F5] border border-[#E4E6E2] tabular-nums space-y-1 text-[12px]">
+                <div className="flex justify-between">
+                  <span className="text-[#565E59]">Total Harga Eceran Normal</span>
+                  <span className="font-semibold">{formatRupiah(bndNormalTotal)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#565E59]">HPP Paket (jumlah HPP penyusun)</span>
+                  <span className="font-semibold">{formatRupiah(bndHppTotal)}</span>
+                </div>
+                <div className="flex justify-between text-[13px] pt-1 border-t border-[#E4E6E2]">
+                  <span className="font-bold">Harga Paket Aktif</span>
+                  <span className="font-bold text-[#1B4332]">
+                    {formatRupiah(
+                      bndMode === 'fixed'
+                        ? bndFixedPrice.trim() !== ''
+                          ? parseCurrencyInput(bndFixedPrice)
+                          : editingBundle?.sell_price || bndNormalTotal
+                        : Math.round(
+                            bndNormalTotal *
+                              (1 -
+                                (bndDiscountPct.trim() !== ''
+                                  ? parseNumericInput(bndDiscountPct)
+                                  : editingBundle?.bundle_discount_pct || 0) /
+                                  100)
+                          )
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className={MODAL_FOOTER_CLASS}>
+              <button
+                type="button"
+                onClick={() => setBundleModalOpen(false)}
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
+              >
+                Simpan Bundling
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Promo Modal */}
+      {promoModalOpen && (
+        <div className="fixed inset-0 z-[70] bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!prmName.trim() || !prmCode.trim() || prmChannels.length === 0) return;
+              const pct =
+                prmPct.trim() !== ''
+                  ? Math.min(95, parseNumericInput(prmPct))
+                  : editingPromo?.discountPct || 0;
+              if (pct <= 0) return;
+              handlers.onSavePromo({
+                id: editingPromo?.id,
+                name: prmName.trim(),
+                code: prmCode.trim().toUpperCase(),
+                discountPct: pct,
+                targetItemId: prmTarget,
+                channels: prmChannels,
+                startDate: prmStart,
+                endDate: prmEnd,
+                active: editingPromo ? editingPromo.active : true,
+              });
+              setPromoModalOpen(false);
+              flash('Promo tersimpan.');
+            }}
+            className="bg-white w-full sm:max-w-md max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border border-[#E4E6E2] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-[#E4E6E2] flex items-center justify-between shrink-0">
+              <h3 className="font-bold text-[16px]">
+                {editingPromo ? 'Edit Promo' : 'Tambah Promo (%)'}
+              </h3>
+              <button type="button" onClick={() => setPromoModalOpen(false)}>
+                <X className="w-4 h-4 text-[#565E59]" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3 text-[13px]">
+              <div>
+                <label className="block font-semibold mb-1">Nama Promo</label>
+                <input
+                  required
+                  value={prmName}
+                  onChange={(e) => setPrmName(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold mb-1">Kode Promo</label>
+                  <input
+                    required
+                    value={prmCode}
+                    onChange={(e) => setPrmCode(e.target.value.toUpperCase())}
+                    placeholder="KOPI15"
+                    className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Diskon (%)</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={1}
+                    max={95}
+                    value={prmPct}
+                    onChange={(e) => setPrmPct(e.target.value)}
+                    placeholder="0"
+                    className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] tabular-nums"
+                  />
+                  {editingPromo && (
+                    <span className="text-[11px] text-[#565E59]">
+                      Saat ini: {editingPromo.discountPct}%
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Berlaku Untuk</label>
+                <select
+                  value={prmTarget}
+                  onChange={(e) => setPrmTarget(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-[#D4D8D1] bg-white"
+                >
+                  <option value="all">Semua Menu</option>
+                  {state.items.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.name} ({formatRupiah(it.sell_price)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1.5">Channel Berlaku</label>
+                <div className="flex flex-wrap gap-2">
+                  {SALES_CHANNELS.map(({ id, label }) => {
+                    const checked = prmChannels.includes(id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() =>
+                          setPrmChannels((prev) =>
+                            prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]
+                          )
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold border ${
+                          checked
+                            ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                            : 'bg-white text-[#141715] border-[#D4D8D1]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold mb-1">Mulai</label>
+                  <input
+                    type="date"
+                    value={prmStart}
+                    onChange={(e) => setPrmStart(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-xl border border-[#D4D8D1]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Selesai</label>
+                  <input
+                    type="date"
+                    value={prmEnd}
+                    onChange={(e) => setPrmEnd(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-xl border border-[#D4D8D1]"
+                  />
+                </div>
+              </div>
+              {(() => {
+                const effPct =
+                  prmPct.trim() !== ''
+                    ? parseNumericInput(prmPct)
+                    : editingPromo?.discountPct || 0;
+                if (effPct <= 0) return null;
+                const w = getPromoWarnings({
+                  discountPct: effPct,
+                  targetItemId: prmTarget,
+                  channels: prmChannels,
+                });
+                if (w.length === 0) return null;
+                return (
+                  <div className="p-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[12px]">
+                    <strong>Peringatan:</strong> Diskon ini membuat harga di bawah HPP untuk{' '}
+                    {w.slice(0, 2).join(', ')}.
+                  </div>
+                );
+              })()}
+            </div>
+            <div className={MODAL_FOOTER_CLASS}>
+              <button
+                type="button"
+                onClick={() => setPromoModalOpen(false)}
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold whitespace-nowrap"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-11 rounded-xl bg-[#1B4332] text-white font-bold whitespace-nowrap"
+              >
+                Simpan Promo
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Confirm Delete Modal */}
+      {confirmDelete && (
+        <div className="fixed inset-0 z-[80] bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-2xl border border-[#E4E6E2] p-5 space-y-3">
+            <h3 className="font-bold text-[15px] text-[#141715]">Hapus Data?</h3>
+            <p className="text-[13px] text-[#565E59]">
+              Yakin ingin menghapus <strong>{confirmDelete.label}</strong>?
+            </p>
+            {confirmDelete.warning && (
+              <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2.5 text-[12px] text-[#92400E] flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{confirmDelete.warning}</span>
+              </div>
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(null)}
+                className="flex-1 h-11 rounded-xl border border-[#D4D8D1] font-semibold text-[13px] cursor-pointer whitespace-nowrap"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmDelete.kind === 'item') handlers.onDeleteItem(confirmDelete.id);
+                  else if (confirmDelete.kind === 'ingredient')
+                    handlers.onDeleteIngredient(confirmDelete.id);
+                  else if (confirmDelete.kind === 'category')
+                    handlers.onDeleteCategory(confirmDelete.id);
+                  else handlers.onDeletePromo(confirmDelete.id);
+                  setConfirmDelete(null);
+                  flash('Data berhasil dihapus.');
+                }}
+                className="flex-1 h-11 rounded-xl bg-[#DC2626] text-white font-bold text-[13px] cursor-pointer whitespace-nowrap"
+              >
+                Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
