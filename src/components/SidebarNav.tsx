@@ -75,6 +75,8 @@ const MANAGEMENT_ITEMS: NavItemDef[] = [
   { route: 'mgmt_promos', label: 'Promo Persentase', icon: Percent },
 ];
 
+type GroupKey = 'management' | 'finance' | 'settings';
+
 export function SidebarNav({
   activeRoute,
   mode,
@@ -94,17 +96,13 @@ export function SidebarNav({
   onStaffLogout,
   onExitApp,
 }: SidebarNavProps) {
-  const [openGroups, setOpenGroups] = useState<{
-    management: boolean;
-    finance: boolean;
-    settings: boolean;
-  }>({
-    management: true,
-    finance: true,
-    settings: true,
+  const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({
+    management: false,
+    finance: false,
+    settings: false,
   });
 
-  const activeGroup = useMemo(() => {
+  const activeGroup = useMemo<GroupKey | null>(() => {
     if (MANAGEMENT_ITEMS.some((i) => i.route === activeRoute)) return 'management';
     if (activeRoute === 'finance' || activeRoute === 'shift' || activeRoute === 'reports') {
       return 'finance';
@@ -115,11 +113,19 @@ export function SidebarNav({
 
   useEffect(() => {
     if (!activeGroup) return;
-    setOpenGroups((prev) => ({ ...prev, [activeGroup]: true }));
+    setOpenGroups({
+      management: activeGroup === 'management',
+      finance: activeGroup === 'finance',
+      settings: activeGroup === 'settings',
+    });
   }, [activeGroup]);
 
-  const toggleGroup = (key: 'management' | 'finance' | 'settings') => {
-    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  const toggleGroup = (key: GroupKey) => {
+    setOpenGroups((prev) => ({
+      management: key === 'management' ? !prev.management : false,
+      finance: key === 'finance' ? !prev.finance : false,
+      settings: key === 'settings' ? !prev.settings : false,
+    }));
   };
 
   const isRouteAllowed = (route: SidebarRoute) => {
@@ -180,25 +186,32 @@ export function SidebarNav({
   };
 
   const renderGroupHeader = (
-    key: 'management' | 'finance' | 'settings',
+    key: GroupKey,
     label: string,
-    Icon: typeof Layers
+    Icon: typeof Layers,
+    groupBadge = 0
   ) => {
     const expanded = openGroups[key];
     return (
       <button
         type="button"
         onClick={() => toggleGroup(key)}
+        aria-expanded={expanded}
         className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[12px] font-bold uppercase tracking-wider text-[#565E59] hover:bg-[#F2F4F1] cursor-pointer"
       >
-        <span className="flex items-center gap-2">
-          <Icon className="w-4 h-4" />
-          <span>{label}</span>
+        <span className="flex items-center gap-2 min-w-0">
+          <Icon className="w-4 h-4 shrink-0" />
+          <span className="truncate">{label}</span>
+          {!expanded && groupBadge > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums bg-[#FEE2E2] text-[#991B1B]">
+              {groupBadge}
+            </span>
+          )}
         </span>
         {expanded ? (
-          <ChevronDown className="w-4 h-4" />
+          <ChevronDown className="w-4 h-4 shrink-0" />
         ) : (
-          <ChevronRight className="w-4 h-4" />
+          <ChevronRight className="w-4 h-4 shrink-0" />
         )}
       </button>
     );
@@ -253,7 +266,7 @@ export function SidebarNav({
 
         {/* Grup Manajemen */}
         <div className="pt-2 space-y-1">
-          {renderGroupHeader('management', 'Manajemen', Layers)}
+          {renderGroupHeader('management', 'Manajemen', Layers, criticalStockCount)}
           {openGroups.management && (
             <div className="space-y-0.5">
               {MANAGEMENT_ITEMS.map((item) => renderItem(item, true))}
@@ -263,7 +276,7 @@ export function SidebarNav({
 
         {/* Grup Keuangan */}
         <div className="pt-2 space-y-1">
-          {renderGroupHeader('finance', 'Keuangan', Wallet)}
+          {renderGroupHeader('finance', 'Keuangan', Wallet, shiftReviewCount)}
           {openGroups.finance && (
             <div className="space-y-0.5">
               {renderItem({ route: 'finance', label: 'Cash Drawer & Mutasi', icon: Wallet }, true)}
@@ -278,14 +291,17 @@ export function SidebarNav({
           {renderGroupHeader('settings', 'Pengaturan', Settings)}
           {openGroups.settings && (
             <div className="space-y-0.5">
-              {renderItem({ route: 'settings', label: 'Outlet, Printer & Sync', icon: Settings }, true)}
+              {renderItem(
+                { route: 'settings', label: 'Outlet, Printer & Sync', icon: Settings },
+                true
+              )}
               {renderItem({ route: 'mgmt_staff', label: 'Staf & Hak Akses', icon: Shield }, true)}
             </div>
           )}
         </div>
       </nav>
 
-      {/* Footer Sesi & Keluar (Satu tempat, tidak duplikat) */}
+      {/* Footer Sesi & Keluar */}
       <div className="p-3 border-t border-[#E4E6E2] space-y-2 bg-[#FAFAFA]">
         {mode === 'owner' ? (
           <button
