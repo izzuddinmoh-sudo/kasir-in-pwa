@@ -211,7 +211,7 @@ export function SidebarNav({
     .join('');
 
   const content = (
-    <aside className="w-72 max-w-[85vw] h-full bg-white border-r border-[#E4E6E2] flex flex-col">
+    <aside className="w-64 sm:w-72 max-w-[82vw] h-full bg-white border-r border-[#E4E6E2] flex flex-col">
       {/* Header Brand */}
       <div className="p-4 border-b border-[#E4E6E2] flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
@@ -229,7 +229,9 @@ export function SidebarNav({
           <div className="min-w-0">
             <div className="text-[14px] font-bold text-[#141715] truncate">{outletName}</div>
             <div className="text-[11px] text-[#565E59] truncate">
-              {mode === 'owner' ? 'Mode Owner' : `${staffRoleLabel || 'Kasir'} · ${cashierName}`}
+              {mode === 'owner'
+                ? `Mode Owner${autoLockLabel ? ` · ${autoLockLabel}` : ''}`
+                : `${staffRoleLabel || 'Kasir'} · ${cashierName}`}
             </div>
           </div>
         </div>
@@ -241,23 +243,6 @@ export function SidebarNav({
         >
           <X className="w-4 h-4" />
         </button>
-      </div>
-
-      {/* Status & Aksi Cepat Owner */}
-      <div className="p-3 border-b border-[#E4E6E2] space-y-2">
-        {mode === 'owner' && (
-          <button
-            type="button"
-            onClick={onLockOrUnlockOwner}
-            className="w-full h-10 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] text-[12px] font-bold flex items-center justify-center gap-2 hover:bg-[#FEE2E2] cursor-pointer"
-          >
-            <Lock className="w-4 h-4" />
-            <span>Kunci / Keluar Owner</span>
-            {autoLockLabel && (
-              <span className="font-mono text-[11px] opacity-80">({autoLockLabel})</span>
-            )}
-          </button>
-        )}
       </div>
 
       {/* Navigasi Utama & Submenu */}
@@ -300,16 +285,27 @@ export function SidebarNav({
         </div>
       </nav>
 
-      {/* Footer Sesi & Keluar */}
+      {/* Footer Sesi & Keluar (Satu tempat, tidak duplikat) */}
       <div className="p-3 border-t border-[#E4E6E2] space-y-2 bg-[#FAFAFA]">
-        <button
-          type="button"
-          onClick={onStaffLogout}
-          className="w-full h-9 rounded-xl border border-[#D4D8D1] bg-white text-[#141715] text-[12px] font-semibold flex items-center justify-center gap-2 hover:bg-[#F2F4F1] cursor-pointer"
-        >
-          <UserCheck className="w-4 h-4" />
-          <span>Ganti Peran / Login Staf</span>
-        </button>
+        {mode === 'owner' ? (
+          <button
+            type="button"
+            onClick={onLockOrUnlockOwner}
+            className="w-full h-9 rounded-xl border border-[#D4D8D1] bg-white text-[#141715] text-[12px] font-semibold flex items-center justify-center gap-2 hover:bg-[#F2F4F1] cursor-pointer"
+          >
+            <Lock className="w-4 h-4" />
+            <span>Kunci Mode Owner</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onStaffLogout}
+            className="w-full h-9 rounded-xl border border-[#D4D8D1] bg-white text-[#141715] text-[12px] font-semibold flex items-center justify-center gap-2 hover:bg-[#F2F4F1] cursor-pointer"
+          >
+            <UserCheck className="w-4 h-4" />
+            <span>Ganti Peran / Login Staf</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onExitApp || onStaffLogout}
