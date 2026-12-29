@@ -35,6 +35,7 @@ import {
   pullTenantCollection,
   queueTenantMutation,
   subscribeTenantCollection,
+  type TenantCollectionName,
 } from './lib/firebase';
 import {
   subscribeTakeItLabOrders,
@@ -285,7 +286,7 @@ export default function App() {
   }, []);
 
   const syncDoc = useCallback(
-    (collectionName: 'items' | 'ingredients' | 'transactions', docId: string, payload: unknown) => {
+    (collectionName: TenantCollectionName, docId: string, payload: unknown) => {
       const base = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
       void queueTenantMutation({
         tenantId: effectiveTenantId,
@@ -303,7 +304,7 @@ export default function App() {
 
   const syncDocWithStatus = useCallback(
     async (
-      collectionName: 'items' | 'ingredients' | 'transactions',
+      collectionName: TenantCollectionName,
       docId: string,
       payload: unknown,
       label: string
@@ -403,7 +404,7 @@ export default function App() {
     ]
   );
 
-  // Sinkronisasi 2 arah master barang & bahan baku (APK <-> Web)
+  // Sinkronisasi 2 arah master barang, bahan baku, pembelian supplier & keuangan
   useEffect(() => {
     if (!hydrated || !effectiveTenantId) return;
 
@@ -439,14 +440,49 @@ export default function App() {
       }));
     };
 
+    const applyRemotePurchases = async (
+      remoteRows: AppState['supplierPurchases'][number][]
+    ) => {
+      if (!active) return;
+      setState((prev) => ({
+        ...prev,
+        supplierPurchases: mergeByUpdatedAt(prev.supplierPurchases, remoteRows),
+      }));
+    };
+
+    const applyRemoteFinance = async (
+      remoteRows: AppState['financeEntries'][number][]
+    ) => {
+      if (!active) return;
+      setState((prev) => ({
+        ...prev,
+        financeEntries: mergeByUpdatedAt(prev.financeEntries, remoteRows),
+      }));
+    };
+
     void (async () => {
       try {
-        const [itemsFromServer, ingredientsFromServer] = await Promise.all([
+        const [
+          itemsFromServer,
+          ingredientsFromServer,
+          purchasesFromServer,
+          financeFromServer,
+        ] = await Promise.all([
           pullTenantCollection<MenuItem>(effectiveTenantId, 'items'),
           pullTenantCollection<AppState['ingredients'][number]>(effectiveTenantId, 'ingredients'),
+          pullTenantCollection<AppState['supplierPurchases'][number]>(
+            effectiveTenantId,
+            'supplier_purchases'
+          ),
+          pullTenantCollection<AppState['financeEntries'][number]>(
+            effectiveTenantId,
+            'finance_entries'
+          ),
         ]);
         if (itemsFromServer.length > 0) await applyRemoteItems(itemsFromServer);
         if (ingredientsFromServer.length > 0) await applyRemoteIngredients(ingredientsFromServer);
+        if (purchasesFromServer.length > 0) await applyRemotePurchases(purchasesFromServer);
+        if (financeFromServer.length > 0) await applyRemoteFinance(financeFromServer);
       } catch {
         // Fallback ke listener onSnapshot
       }
@@ -470,10 +506,30 @@ export default function App() {
       (msg) => toast(`Sync bahan gagal: ${msg}`)
     );
 
+    const unsubPurchases = subscribeTenantCollection<AppState['supplierPurchases'][number]>(
+      effectiveTenantId,
+      'supplier_purchases',
+      (rows) => {
+        void applyRemotePurchases(rows);
+      },
+      (msg) => toast(`Sync pembelian gagal: ${msg}`)
+    );
+
+    const unsubFinance = subscribeTenantCollection<AppState['financeEntries'][number]>(
+      effectiveTenantId,
+      'finance_entries',
+      (rows) => {
+        void applyRemoteFinance(rows);
+      },
+      (msg) => toast(`Sync keuangan gagal: ${msg}`)
+    );
+
     return () => {
       active = false;
       unsubItems();
       unsubIngredients();
+      unsubPurchases();
+      unsubFinance();
     };
   }, [hydrated, effectiveTenantId, toast]);
 
@@ -761,9 +817,16 @@ export default function App() {
             .map((q) => q.docId)
         );
 
-        const [remoteItems, remoteIngredients] = await Promise.all([
+        const [
+          remoteItems,
+          remoteIngredients,
+          remotePurchases,
+          remoteFinance,
+        ] = await Promise.all([
           pullTenantCollection<MenuItem>(tenantId, 'items'),
           pullTenantCollection<AppState['ingredients'][number]>(tenantId, 'ingredients'),
+          pullTenantCollection<AppState['supplierPurchases'][number]>(tenantId, 'supplier_purchases'),
+          pullTenantCollection<AppState['financeEntries'][number]>(tenantId, 'finance_entries'),
         ]);
 
         setState((prev) => {
@@ -782,6 +845,14 @@ export default function App() {
             ...prev,
             items: nextItems,
             ingredients: nextIngredients,
+            supplierPurchases:
+              remotePurchases.length > 0
+                ? mergeByUpdatedAt(prev.supplierPurchases, remotePurchases)
+                : prev.supplierPurchases,
+            financeEntries:
+              remoteFinance.length > 0
+                ? mergeByUpdatedAt(prev.financeEntries, remoteFinance)
+                : prev.financeEntries,
           };
         });
       } catch {
@@ -1850,37 +1921,43 @@ export default function App() {
                   return;
                 }
                 const nowIso = new Date().toISOString();
+                const stamp = Date.now();
+                const cmId = `cm_${stamp}`;
+                const finId = `fin_${stamp}`;
                 const actor =
                   sessionStaff?.name || activeStaff?.name || activeShift.cashierName;
+
+                const cmDoc = {
+                  id: cmId,
+                  shiftId: activeShift.id,
+                  type: payload.type,
+                  amount: payload.amount,
+                  reason: payload.category,
+                  note: payload.note,
+                  actor,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                };
+                const finDoc = {
+                  id: finId,
+                  type: (payload.type === 'in' ? 'income' : 'expense') as 'income' | 'expense',
+                  amount: payload.amount,
+                  category: payload.category,
+                  note: payload.note,
+                  includeInCashDrawer: true,
+                  shiftId: activeShift.id,
+                  actor,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                };
+
+                void syncDocWithStatus('cash_movements', cmId, cmDoc, 'Mutasi kas laci');
+                void syncDocWithStatus('finance_entries', finId, finDoc, 'Mutasi keuangan');
+
                 setState((prev) => ({
                   ...prev,
-                  cashMovements: [
-                    {
-                      id: `cm_${Date.now()}`,
-                      shiftId: activeShift.id,
-                      type: payload.type,
-                      amount: payload.amount,
-                      reason: payload.category,
-                      note: payload.note,
-                      actor,
-                      createdAt: nowIso,
-                    },
-                    ...prev.cashMovements,
-                  ],
-                  financeEntries: [
-                    {
-                      id: `fin_${Date.now()}`,
-                      type: payload.type === 'in' ? 'income' : 'expense',
-                      amount: payload.amount,
-                      category: payload.category,
-                      note: payload.note,
-                      includeInCashDrawer: true,
-                      shiftId: activeShift.id,
-                      actor,
-                      createdAt: nowIso,
-                    },
-                    ...prev.financeEntries,
-                  ],
+                  cashMovements: [cmDoc, ...prev.cashMovements],
+                  financeEntries: [finDoc, ...prev.financeEntries],
                 }));
                 toast('Mutasi kas laci tersimpan.');
               }}
@@ -1959,10 +2036,6 @@ export default function App() {
               state={state}
               mode={mode}
               pendingSyncCount={pendingSyncCount}
-              onExportPurchasesCsv={() => handleExportMenuCsv('purchases')}
-              onExportPurchasesJson={() => handleExportMenuJson('purchases')}
-              onDownloadPurchasesTemplate={() => handleDownloadMenuTemplate('purchases')}
-              onImportPurchasesFile={(file) => void handleImportMenuFile('purchases', file)}
               onAddPurchase={(payload) => {
                 const target =
                   payload.targetType === 'ingredient'
@@ -1986,7 +2059,15 @@ export default function App() {
                   toast(res.error);
                   return;
                 }
+
                 const nowIso = new Date().toISOString();
+                const stamp = Date.now();
+                const purchaseId = `pur_${stamp}`;
+                const financeId = `fin_${stamp}`;
+                const cashMovementId = `cm_${stamp}`;
+                const totalCost = payload.qty * payload.unitPrice;
+                const actorName = activeShift?.cashierName || state.settings.cashierName;
+
                 if (payload.targetType === 'ingredient') {
                   const updatedIng = res.nextState.ingredients.find((i) => i.id === payload.targetId);
                   if (updatedIng) {
@@ -2008,86 +2089,145 @@ export default function App() {
                     );
                   }
                 }
-                setState(() => ({
-                  ...res.nextState,
-                  supplierPurchases: [
-                    {
-                      id: `pur_${Date.now()}`,
-                      supplierName: payload.supplierName,
-                      targetType: payload.targetType,
-                      targetId: target.id,
-                      targetName: target.name,
-                      unit: target.unit,
-                      inputQty: payload.qty,
-                      inputUnit: payload.inputUnit || target.unit,
-                      qty: baseQty,
-                      unitPrice: unitPricePerBase,
-                      totalCost: payload.qty * payload.unitPrice,
+
+                const purchaseEntry = {
+                  id: purchaseId,
+                  supplierName: payload.supplierName,
+                  targetType: payload.targetType,
+                  targetId: target.id,
+                  targetName: target.name,
+                  unit: target.unit,
+                  inputQty: payload.qty,
+                  inputUnit: payload.inputUnit || target.unit,
+                  qty: baseQty,
+                  unitPrice: unitPricePerBase,
+                  totalCost,
+                  receiptImage: payload.receiptImage,
+                  staffName: payload.staffName,
+                  note: payload.note,
+                  actor: actorName,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                };
+                void syncDocWithStatus(
+                  'supplier_purchases',
+                  purchaseId,
+                  purchaseEntry,
+                  `Riwayat pembelian ${payload.supplierName}`
+                );
+
+                const shouldRecordFinance = payload.recordFinance !== false;
+                const cutCashDrawer = Boolean(activeShift && payload.includeInCashDrawer);
+
+                const financeEntry = shouldRecordFinance
+                  ? {
+                      id: financeId,
+                      type: 'expense' as const,
+                      amount: totalCost,
+                      category: 'Pembelian Supplier',
+                      note: `${payload.supplierName} · ${target.name}`,
                       receiptImage: payload.receiptImage,
                       staffName: payload.staffName,
-                      note: payload.note,
-                      actor: activeShift?.cashierName || state.settings.cashierName,
+                      includeInCashDrawer: cutCashDrawer,
+                      shiftId: activeShift?.id,
+                      actor: actorName,
                       createdAt: nowIso,
-                    },
-                    ...res.nextState.supplierPurchases,
-                  ],
-                  financeEntries: payload.recordFinance
-                    ? [
-                        {
-                          id: `fin_${Date.now()}`,
-                          type: 'expense',
-                          amount: payload.qty * payload.unitPrice,
-                          category: 'Pembelian Supplier',
-                          note: `${payload.supplierName} · ${target.name}`,
-                          receiptImage: payload.receiptImage,
-                          staffName: payload.staffName,
-                          includeInCashDrawer: Boolean(activeShift && payload.includeInCashDrawer),
-                          shiftId: activeShift?.id,
-                          actor: activeShift?.cashierName || state.settings.cashierName,
-                          createdAt: nowIso,
-                        },
-                        ...res.nextState.financeEntries,
-                      ]
+                      updatedAt: nowIso,
+                    }
+                  : null;
+
+                if (financeEntry) {
+                  void syncDocWithStatus(
+                    'finance_entries',
+                    financeId,
+                    financeEntry,
+                    'Pengeluaran keuangan'
+                  );
+                }
+
+                const cashMovementEntry =
+                  financeEntry && cutCashDrawer && activeShift
+                    ? {
+                        id: cashMovementId,
+                        shiftId: activeShift.id,
+                        type: 'out' as const,
+                        amount: totalCost,
+                        reason: 'Pembelian Supplier',
+                        note: `${payload.supplierName} · ${target.name}`,
+                        actor: actorName,
+                        createdAt: nowIso,
+                        updatedAt: nowIso,
+                      }
+                    : null;
+
+                if (cashMovementEntry) {
+                  void syncDocWithStatus(
+                    'cash_movements',
+                    cashMovementId,
+                    cashMovementEntry,
+                    'Mutasi kas laci'
+                  );
+                }
+
+                setState(() => ({
+                  ...res.nextState,
+                  supplierPurchases: [purchaseEntry, ...res.nextState.supplierPurchases],
+                  financeEntries: financeEntry
+                    ? [financeEntry, ...res.nextState.financeEntries]
                     : res.nextState.financeEntries,
+                  cashMovements: cashMovementEntry
+                    ? [cashMovementEntry, ...res.nextState.cashMovements]
+                    : res.nextState.cashMovements,
                 }));
               }}
               onAddFinanceEntry={(payload) => {
                 const nowIso = new Date().toISOString();
-                const entryId = `fin_${Date.now()}`;
+                const stamp = Date.now();
+                const entryId = `fin_${stamp}`;
+                const cmId = `cm_${stamp}`;
+                const actorName = activeShift?.cashierName || state.settings.cashierName;
+
+                const financeEntry = {
+                  id: entryId,
+                  type: payload.type,
+                  amount: payload.amount,
+                  category: payload.category,
+                  note: payload.note,
+                  receiptImage: payload.receiptImage,
+                  staffName: payload.staffName,
+                  includeInCashDrawer: payload.includeInCashDrawer,
+                  shiftId: activeShift?.id,
+                  actor: actorName,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                };
+                void syncDocWithStatus('finance_entries', entryId, financeEntry, 'Mutasi keuangan');
+
+                const cashMovementEntry =
+                  payload.includeInCashDrawer && activeShift
+                    ? {
+                        id: cmId,
+                        shiftId: activeShift.id,
+                        type: (payload.type === 'income' ? 'in' : 'out') as 'in' | 'out',
+                        amount: payload.amount,
+                        reason: payload.category,
+                        note: payload.note,
+                        actor: actorName,
+                        createdAt: nowIso,
+                        updatedAt: nowIso,
+                      }
+                    : null;
+
+                if (cashMovementEntry) {
+                  void syncDocWithStatus('cash_movements', cmId, cashMovementEntry, 'Mutasi kas laci');
+                }
+
                 setState((prev) => ({
                   ...prev,
-                  financeEntries: [
-                    {
-                      id: entryId,
-                      type: payload.type,
-                      amount: payload.amount,
-                      category: payload.category,
-                      note: payload.note,
-                      receiptImage: payload.receiptImage,
-                      staffName: payload.staffName,
-                      includeInCashDrawer: payload.includeInCashDrawer,
-                      shiftId: activeShift?.id,
-                      actor: activeShift?.cashierName || state.settings.cashierName,
-                      createdAt: nowIso,
-                    },
-                    ...prev.financeEntries,
-                  ],
-                  cashMovements:
-                    payload.includeInCashDrawer && activeShift
-                      ? [
-                          {
-                            id: `cm_${Date.now()}`,
-                            shiftId: activeShift.id,
-                            type: payload.type === 'income' ? 'in' : 'out',
-                            amount: payload.amount,
-                            reason: payload.category,
-                            note: payload.note,
-                            actor: activeShift.cashierName,
-                            createdAt: nowIso,
-                          },
-                          ...prev.cashMovements,
-                        ]
-                      : prev.cashMovements,
+                  financeEntries: [financeEntry, ...prev.financeEntries],
+                  cashMovements: cashMovementEntry
+                    ? [cashMovementEntry, ...prev.cashMovements]
+                    : prev.cashMovements,
                 }));
               }}
               onOpenShift={(cashierName, openingCash) => {
@@ -2348,13 +2488,22 @@ export default function App() {
           {activeRoute === 'reports' && mode === 'owner' && (
             <ReportsView
               state={state}
-              onExportTransactionsCsv={() => handleExportMenuCsv('transactions')}
-              onExportTransactionsJson={() => handleExportMenuJson('transactions')}
-              onOpenPrint={(tx, station) => {
-                setPrintTx(tx);
-                setPrintStation(station);
+              mode={mode}
+              onMarkShiftReviewed={(shiftId) => {
+                setState((prev) => ({
+                  ...prev,
+                  shifts: prev.shifts.map((s) =>
+                    s.id === shiftId
+                      ? {
+                          ...s,
+                          needsReview: false,
+                          reviewedAt: new Date().toISOString(),
+                          reviewedBy: 'Owner',
+                        }
+                      : s
+                  ),
+                }));
               }}
-              onToast={toast}
             />
           )}
 
