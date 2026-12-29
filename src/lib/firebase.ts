@@ -4,6 +4,7 @@ import {
   doc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   getFirestore,
   onSnapshot,
   setDoc,
@@ -11,16 +12,19 @@ import {
 } from 'firebase/firestore';
 import { enqueueOfflineMutation, getOfflineQueue, markQueueSynced } from './db';
 
+const DEFAULT_PROJECT_ID = 'kasir-irama-kopi';
+
 const firebaseConfig: FirebaseOptions = {
   apiKey:
     import.meta.env.VITE_FIREBASE_API_KEY ||
     'AIzaSyB0GrIEvjBydQ2rlhZoFlNbPzue1E3nUjo',
   authDomain:
-    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'irama-kopi-dev.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'irama-kopi-dev',
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    `${DEFAULT_PROJECT_ID}.firebaseapp.com`,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID,
   storageBucket:
     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
-    'irama-kopi-dev.firebasestorage.app',
+    `${DEFAULT_PROJECT_ID}.firebasestorage.app`,
   messagingSenderId:
     import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '190889016601',
   appId:
@@ -33,7 +37,7 @@ export const firebaseApp =
   getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 export const db = getFirestore(firebaseApp);
-export const FIREBASE_PROJECT_ID = firebaseConfig.projectId ?? 'irama-kopi-dev';
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId ?? DEFAULT_PROJECT_ID;
 
 export enum OperationType {
   CREATE = 'create',
@@ -202,6 +206,7 @@ export async function queueTenantMutation(input: TenantMutationInput): Promise<v
   const path = `tenants/${input.tenantId}/${input.collectionName}/${input.docId}`;
   const normalizedPayload = {
     ...input.payload,
+    tenantId: input.tenantId,
     updatedAt:
       typeof input.payload.updatedAt === 'string'
         ? input.payload.updatedAt
@@ -239,10 +244,14 @@ export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueRes
   for (const entry of pending) {
     const targetTenant = entry.tenantId || tenantId;
     const path = `tenants/${targetTenant}/${entry.collection}/${entry.docId}`;
+    const payloadToWrite = {
+      ...entry.payload,
+      tenantId: targetTenant,
+    };
     try {
       await setDoc(
         doc(db, 'tenants', targetTenant, entry.collection, entry.docId),
-        entry.payload,
+        payloadToWrite,
         { merge: true }
       );
       syncedCount += 1;
@@ -292,6 +301,12 @@ export async function pullTenantCollection<T extends { id: string; updatedAt?: s
   tenantId: string,
   collectionName: 'items' | 'ingredients'
 ): Promise<T[]> {
-  const snap = await getDocs(collection(db, 'tenants', tenantId, collectionName));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+  const colRef = collection(db, 'tenants', tenantId, collectionName);
+  try {
+    const snap = await getDocsFromServer(colRef);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+  } catch {
+    const snap = await getDocs(colRef);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+  }
 }
