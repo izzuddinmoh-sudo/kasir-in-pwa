@@ -1,6 +1,7 @@
 import { getApp, getApps, initializeApp, type FirebaseOptions } from 'firebase/app';
 import {
   collection,
+  deleteDoc,
   doc,
   getDocFromServer,
   getDocs,
@@ -100,6 +101,12 @@ function stripUndefinedDeep<T>(value: T): T {
     return out as T;
   }
   return value;
+}
+
+function isDeleteQueueEntry(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  const p = payload as Record<string, unknown>;
+  return p.__op === 'delete' || p.deleted === true;
 }
 
 export function extractFirebaseErrorCode(error: unknown): string | null {
@@ -253,6 +260,34 @@ export async function queueTenantMutation(
   }
 }
 
+export async function deleteTenantDocument(
+  tenantId: string,
+  collectionName: 'items' | 'ingredients' | 'transactions',
+  docId: string
+): Promise<'deleted' | 'queued'> {
+  const path = `tenants/${tenantId}/${collectionName}/${docId}`;
+  const docRef = doc(db, 'tenants', tenantId, collectionName, docId);
+
+  try {
+    await deleteDoc(docRef);
+    return 'deleted';
+  } catch (err) {
+    reportFirestoreError(err, OperationType.DELETE, path);
+    await enqueueOfflineMutation({
+      tenantId,
+      collection: collectionName,
+      docId,
+      payload: {
+        __op: 'delete',
+        deleted: true,
+        tenantId,
+        deletedAt: new Date().toISOString(),
+      },
+    });
+    return 'queued';
+  }
+}
+
 export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueResult> {
   const queue = await getOfflineQueue();
   const pending = queue.filter((q) => !q.synced);
@@ -267,6 +302,20 @@ export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueRes
   for (const entry of pending) {
     const targetTenant = entry.tenantId || tenantId;
     const path = `tenants/${targetTenant}/${entry.collection}/${entry.docId}`;
+    const docRef = doc(db, 'tenants', targetTenant, entry.collection, entry.docId);
+
+    if (isDeleteQueueEntry(entry.payload)) {
+      try {
+        await deleteDoc(docRef);
+        syncedCount += 1;
+        syncedIds.push(entry.id);
+      } catch (err) {
+        const friendly = reportFirestoreError(err, OperationType.DELETE, path);
+        lastError = friendly.message;
+      }
+      continue;
+    }
+
     const payloadToWrite = stripUndefinedDeep({
       ...entry.payload,
       tenantId: targetTenant,
@@ -276,11 +325,7 @@ export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueRes
           : new Date().toISOString(),
     });
     try {
-      await setDoc(
-        doc(db, 'tenants', targetTenant, entry.collection, entry.docId),
-        payloadToWrite,
-        { merge: true }
-      );
+      await setDoc(docRef, payloadToWrite, { merge: true });
       syncedCount += 1;
       syncedIds.push(entry.id);
     } catch (err) {
@@ -300,7 +345,7 @@ export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueRes
   };
 }
 
-export function subscribeTenantCollection<T extends { id: string; updatedAt?: string }>(
+export function subscribeTenantCollection<T extends { id: string; updatedAt?: string; deleted?: boolean }>(
   tenantId: string,
   collectionName: 'items' | 'ingredients',
   onData: (rows: T[]) => void,
@@ -310,7 +355,9 @@ export function subscribeTenantCollection<T extends { id: string; updatedAt?: st
   return onSnapshot(
     colRef,
     (snap) => {
-      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+      const rows = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }) as T)
+        .filter((r) => !r.deleted);
       onData(rows);
     },
     (err) => {
@@ -324,16 +371,20 @@ export function subscribeTenantCollection<T extends { id: string; updatedAt?: st
   );
 }
 
-export async function pullTenantCollection<T extends { id: string; updatedAt?: string }>(
+export async function pullTenantCollection<T extends { id: string; updatedAt?: string; deleted?: boolean }>(
   tenantId: string,
   collectionName: 'items' | 'ingredients'
 ): Promise<T[]> {
   const colRef = collection(db, 'tenants', tenantId, collectionName);
   try {
     const snap = await getDocsFromServer(colRef);
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }) as T)
+      .filter((r) => !r.deleted);
   } catch {
     const snap = await getDocs(colRef);
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }) as T)
+      .filter((r) => !r.deleted);
   }
 }
