@@ -29,7 +29,11 @@ import {
   markQueueSynced,
   saveAppState,
 } from './lib/db';
-import { flushOfflineQueue, queueTenantMutation } from './lib/firebase';
+import {
+  flushOfflineQueue,
+  queueTenantMutation,
+  subscribeTenantCollection,
+} from './lib/firebase';
 import {
   subscribeTakeItLabOrders,
   confirmTakeItLabOrderAndStamp,
@@ -49,7 +53,7 @@ import { SidebarNav } from './components/SidebarNav';
 import { StaffLoginGate } from './components/StaffLoginGate';
 import { RoleSwitchModal } from './components/RoleSwitchModal';
 import { CashierView, type CashierTab } from './components/CashierView';
-import { ManagementViews } from './components/ManagementViews';
+import { ManagementViews, type IngredientUpdatePatch } from './components/ManagementViews';
 import { OperationsViews } from './components/OperationsViews';
 import { ReportsView } from './components/ReportsView';
 import { ConsignmentView } from './components/ConsignmentView';
@@ -157,6 +161,27 @@ function makeCartKey(itemId: string, modifiers: ItemModifiers): string {
   ].join('|');
 }
 
+function mergeByUpdatedAt<T extends { id: string; updatedAt?: string }>(
+  localRows: T[],
+  remoteRows: T[]
+): T[] {
+  const map = new Map<string, T>();
+  for (const row of localRows) map.set(row.id, row);
+  for (const remote of remoteRows) {
+    const local = map.get(remote.id);
+    if (!local) {
+      map.set(remote.id, remote);
+      continue;
+    }
+    const localTs = Date.parse(local.updatedAt || '0') || 0;
+    const remoteTs = Date.parse(remote.updatedAt || '0') || 0;
+    if (remoteTs >= localTs) {
+      map.set(remote.id, { ...local, ...remote });
+    }
+  }
+  return Array.from(map.values());
+}
+
 function appendAudit(
   state: AppState,
   action: AuditLog['action'],
@@ -232,6 +257,50 @@ export default function App() {
       setToastMsg((prev) => (prev === msg ? '' : prev));
     }, 3600);
   }, []);
+
+  const syncDoc = useCallback(
+    (collectionName: 'items' | 'ingredients' | 'transactions', docId: string, payload: unknown) => {
+      void queueTenantMutation({
+        tenantId: effectiveTenantId,
+        collectionName,
+        docId,
+        payload: payload as Record<string, unknown>,
+      });
+    },
+    [effectiveTenantId]
+  );
+
+  // Sinkronisasi 2 arah master barang & bahan baku (APK <-> Web)
+  useEffect(() => {
+    if (!hydrated || !effectiveTenantId) return;
+
+    const unsubItems = subscribeTenantCollection<MenuItem>(
+      effectiveTenantId,
+      'items',
+      (remoteItems) => {
+        setState((prev) => ({
+          ...prev,
+          items: mergeByUpdatedAt(prev.items, remoteItems),
+        }));
+      }
+    );
+
+    const unsubIngredients = subscribeTenantCollection<AppState['ingredients'][number]>(
+      effectiveTenantId,
+      'ingredients',
+      (remoteIngredients) => {
+        setState((prev) => ({
+          ...prev,
+          ingredients: mergeByUpdatedAt(prev.ingredients, remoteIngredients),
+        }));
+      }
+    );
+
+    return () => {
+      unsubItems();
+      unsubIngredients();
+    };
+  }, [hydrated, effectiveTenantId]);
 
   const tilConfig = useMemo(
     () => ({
@@ -1176,6 +1245,7 @@ export default function App() {
             if (!m) return;
             if (stockType === 'finished') {
               m.stock += qty;
+              m.updatedAt = nowIso;
               logs.push({
                 id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 targetType: 'finished',
@@ -1193,6 +1263,7 @@ export default function App() {
             } else {
               if (batchDeducted && batchDeducted > 0) {
                 m.batch_stock += batchDeducted;
+                m.updatedAt = nowIso;
                 logs.push({
                   id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                   targetType: 'recipe',
@@ -1215,6 +1286,7 @@ export default function App() {
                   if (!ing) return;
                   const addBack = comp.qty * rawDeducted;
                   ing.stock += addBack;
+                  ing.updatedAt = nowIso;
                   logs.push({
                     id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                     targetType: 'ingredient',
@@ -1258,16 +1330,21 @@ export default function App() {
             }
           });
 
+          const voidedTx: Transaction = {
+            ...tx,
+            status: 'voided',
+            voidReason: reason,
+            voidedAt: nowIso,
+            synced: false,
+          };
+          syncDoc('transactions', voidedTx.id, voidedTx);
+
           return {
             ...prev,
             items: nextItems,
             ingredients: nextIngredients,
             stockLogs: [...logs, ...prev.stockLogs].slice(0, 500),
-            transactions: prev.transactions.map((t) =>
-              t.id === tx.id
-                ? { ...t, status: 'voided', voidReason: reason, voidedAt: nowIso }
-                : t
-            ),
+            transactions: prev.transactions.map((t) => (t.id === tx.id ? voidedTx : t)),
             auditLogs: appendAudit(
               prev,
               'void_transaction',
@@ -1306,9 +1383,8 @@ export default function App() {
               Siap melayani shift hari ini.
             </h1>
             <p className="text-[12px] text-white/80 mt-1">
-  Pilih posisi staf &amp; kode khusus untuk masuk ke sistem operasional.
-</p>
-
+              Pilih posisi staf &amp; kode khusus untuk masuk ke sistem operasional.
+            </p>
           </div>
         </div>
 
@@ -1658,6 +1734,13 @@ export default function App() {
                   return;
                 }
                 const nowIso = new Date().toISOString();
+                if (payload.targetType === 'ingredient') {
+                  const updatedIng = res.nextState.ingredients.find((i) => i.id === payload.targetId);
+                  if (updatedIng) syncDoc('ingredients', updatedIng.id, { ...updatedIng, updatedAt: nowIso });
+                } else {
+                  const updatedItem = res.nextState.items.find((i) => i.id === payload.targetId);
+                  if (updatedItem) syncDoc('items', updatedItem.id, { ...updatedItem, updatedAt: nowIso });
+                }
                 setState(() => ({
                   ...res.nextState,
                   supplierPurchases: [
@@ -1912,6 +1995,7 @@ export default function App() {
                         ? prev.ingredients.map((ing) => ({
                             ...ing,
                             stock: options.stockResetTarget === 'zero' ? 0 : ing.stock,
+                            updatedAt: new Date().toISOString(),
                           }))
                         : prev.ingredients,
                       auditLogs: appendAudit(
@@ -2016,18 +2100,34 @@ export default function App() {
                   onOpenPriceEditor: (itemId) => setPriceEditorItemId(itemId),
                   onAddIngredient: (payload) => {
                     const nowIso = new Date().toISOString();
+                    const newIng = {
+                      id: `ing_${Date.now()}`,
+                      sku: `BHN-${state.ingredients.length + 1}`,
+                      ...payload,
+                      updatedAt: nowIso,
+                    };
+                    syncDoc('ingredients', newIng.id, newIng);
                     setState((prev) => ({
                       ...prev,
-                      ingredients: [
-                        {
-                          id: `ing_${Date.now()}`,
-                          sku: `BHN-${prev.ingredients.length + 1}`,
-                          ...payload,
-                          updatedAt: nowIso,
-                        },
-                        ...prev.ingredients,
-                      ],
+                      ingredients: [newIng, ...prev.ingredients],
                     }));
+                  },
+                  onUpdateIngredient: (id: string, patch: IngredientUpdatePatch) => {
+                    const nowIso = new Date().toISOString();
+                    const current = stateRef.current.ingredients.find((i) => i.id === id);
+                    if (!current) return;
+                    const updated = {
+                      ...current,
+                      ...patch,
+                      name: (patch.name ?? current.name).trim() || current.name,
+                      updatedAt: nowIso,
+                    };
+                    syncDoc('ingredients', id, updated);
+                    setState((prev) => ({
+                      ...prev,
+                      ingredients: prev.ingredients.map((i) => (i.id === id ? updated : i)),
+                    }));
+                    toast('Nama / detail bahan baku diperbarui.');
                   },
                   onRestockIngredient: (id, addQty, unitCost, note, costMethod, inputUnit, conv) => {
                     const factor = conv || 1;
@@ -2041,13 +2141,26 @@ export default function App() {
                       note: note || (inputUnit ? `Satuan ${inputUnit}` : ''),
                       actor: 'Owner',
                     });
-                    if (res.ok) setState(res.nextState);
+                    if (res.ok) {
+                      const nowIso = new Date().toISOString();
+                      const updated = res.nextState.ingredients.find((i) => i.id === id);
+                      if (updated) syncDoc('ingredients', id, { ...updated, updatedAt: nowIso });
+                      setState({
+                        ...res.nextState,
+                        ingredients: res.nextState.ingredients.map((i) =>
+                          i.id === id ? { ...i, updatedAt: nowIso } : i
+                        ),
+                      });
+                    }
                   },
                   onUpdateIngredientMinStock: (id, minStock) => {
+                    const nowIso = new Date().toISOString();
+                    const current = stateRef.current.ingredients.find((i) => i.id === id);
+                    if (current) syncDoc('ingredients', id, { ...current, min_stock: minStock, updatedAt: nowIso });
                     setState((prev) => ({
                       ...prev,
                       ingredients: prev.ingredients.map((i) =>
-                        i.id === id ? { ...i, min_stock: minStock } : i
+                        i.id === id ? { ...i, min_stock: minStock, updatedAt: nowIso } : i
                       ),
                     }));
                   },
@@ -2059,39 +2172,40 @@ export default function App() {
                   },
                   onSaveFinishedItem: (payload) => {
                     const nowIso = new Date().toISOString();
-                    setState((prev) => {
-                      if (payload.id) {
-                        return {
-                          ...prev,
-                          items: prev.items.map((it) =>
-                            it.id === payload.id
-                              ? { ...it, ...payload, updatedAt: nowIso }
-                              : it
-                          ),
-                        };
-                      }
-                      const newItem: MenuItem = {
-                        id: `item_${Date.now()}`,
-                        name: payload.name,
-                        sku: payload.sku,
-                        barcode: payload.barcode,
-                        category: payload.category,
-                        station: payload.station,
-                        stock_type: 'finished',
-                        unit: payload.unit,
-                        sell_price: payload.sell_price,
-                        taxMode: payload.taxMode,
-                        stock: payload.stock,
-                        min_stock: payload.min_stock,
-                        batch_stock: 0,
-                        avg_cost_per_unit: payload.avg_cost_per_unit,
-                        recipe: [],
-                        has_drink_modifiers: payload.has_drink_modifiers,
-                        imageUrl: payload.imageUrl,
-                        updatedAt: nowIso,
-                      };
-                      return { ...prev, items: [newItem, ...prev.items] };
-                    });
+                    if (payload.id) {
+                      const current = stateRef.current.items.find((it) => it.id === payload.id);
+                      const updated = current ? { ...current, ...payload, updatedAt: nowIso } : null;
+                      if (updated) syncDoc('items', updated.id, updated);
+                      setState((prev) => ({
+                        ...prev,
+                        items: prev.items.map((it) =>
+                          it.id === payload.id ? { ...it, ...payload, updatedAt: nowIso } : it
+                        ),
+                      }));
+                      return;
+                    }
+                    const newItem: MenuItem = {
+                      id: `item_${Date.now()}`,
+                      name: payload.name,
+                      sku: payload.sku,
+                      barcode: payload.barcode,
+                      category: payload.category,
+                      station: payload.station,
+                      stock_type: 'finished',
+                      unit: payload.unit,
+                      sell_price: payload.sell_price,
+                      taxMode: payload.taxMode,
+                      stock: payload.stock,
+                      min_stock: payload.min_stock,
+                      batch_stock: 0,
+                      avg_cost_per_unit: payload.avg_cost_per_unit,
+                      recipe: [],
+                      has_drink_modifiers: payload.has_drink_modifiers,
+                      imageUrl: payload.imageUrl,
+                      updatedAt: nowIso,
+                    };
+                    syncDoc('items', newItem.id, newItem);
+                    setState((prev) => ({ ...prev, items: [newItem, ...prev.items] }));
                   },
                   onRestockFinishedItem: (id, addQty, unitCost, note, costMethod, inputUnit, conv) => {
                     const factor = conv || 1;
@@ -2105,13 +2219,26 @@ export default function App() {
                       note: note || (inputUnit ? `Satuan ${inputUnit}` : ''),
                       actor: 'Owner',
                     });
-                    if (res.ok) setState(res.nextState);
+                    if (res.ok) {
+                      const nowIso = new Date().toISOString();
+                      const updated = res.nextState.items.find((i) => i.id === id);
+                      if (updated) syncDoc('items', id, { ...updated, updatedAt: nowIso });
+                      setState({
+                        ...res.nextState,
+                        items: res.nextState.items.map((i) =>
+                          i.id === id ? { ...i, updatedAt: nowIso } : i
+                        ),
+                      });
+                    }
                   },
                   onUpdateItemMinStock: (id, minStock) => {
+                    const nowIso = new Date().toISOString();
+                    const current = stateRef.current.items.find((i) => i.id === id);
+                    if (current) syncDoc('items', id, { ...current, min_stock: minStock, updatedAt: nowIso });
                     setState((prev) => ({
                       ...prev,
                       items: prev.items.map((i) =>
-                        i.id === id ? { ...i, min_stock: minStock } : i
+                        i.id === id ? { ...i, min_stock: minStock, updatedAt: nowIso } : i
                       ),
                     }));
                   },
@@ -2150,36 +2277,39 @@ export default function App() {
                   },
                   onSaveRecipeItem: (payload) => {
                     const nowIso = new Date().toISOString();
-                    setState((prev) => {
-                      if (payload.id) {
-                        return {
-                          ...prev,
-                          items: prev.items.map((it) =>
-                            it.id === payload.id ? { ...it, ...payload, updatedAt: nowIso } : it
-                          ),
-                        };
-                      }
-                      const newItem: MenuItem = {
-                        id: `rec_${Date.now()}`,
-                        name: payload.name,
-                        sku: `RCP-${prev.items.length + 1}`,
-                        barcode: '',
-                        category: payload.category,
-                        station: payload.station,
-                        stock_type: 'recipe',
-                        unit: payload.unit,
-                        sell_price: payload.sell_price,
-                        stock: 0,
-                        min_stock: 0,
-                        batch_stock: 0,
-                        avg_cost_per_unit: 0,
-                        recipe: payload.recipe,
-                        has_drink_modifiers: payload.has_drink_modifiers,
-                        imageUrl: payload.imageUrl,
-                        updatedAt: nowIso,
-                      };
-                      return { ...prev, items: [newItem, ...prev.items] };
-                    });
+                    if (payload.id) {
+                      const current = stateRef.current.items.find((it) => it.id === payload.id);
+                      const updated = current ? { ...current, ...payload, updatedAt: nowIso } : null;
+                      if (updated) syncDoc('items', updated.id, updated);
+                      setState((prev) => ({
+                        ...prev,
+                        items: prev.items.map((it) =>
+                          it.id === payload.id ? { ...it, ...payload, updatedAt: nowIso } : it
+                        ),
+                      }));
+                      return;
+                    }
+                    const newItem: MenuItem = {
+                      id: `rec_${Date.now()}`,
+                      name: payload.name,
+                      sku: `RCP-${state.items.length + 1}`,
+                      barcode: '',
+                      category: payload.category,
+                      station: payload.station,
+                      stock_type: 'recipe',
+                      unit: payload.unit,
+                      sell_price: payload.sell_price,
+                      stock: 0,
+                      min_stock: 0,
+                      batch_stock: 0,
+                      avg_cost_per_unit: 0,
+                      recipe: payload.recipe,
+                      has_drink_modifiers: payload.has_drink_modifiers,
+                      imageUrl: payload.imageUrl,
+                      updatedAt: nowIso,
+                    };
+                    syncDoc('items', newItem.id, newItem);
+                    setState((prev) => ({ ...prev, items: [newItem, ...prev.items] }));
                   },
                   onProduceBatch: (itemId, qty, note) => {
                     const target = state.items.find((i) => i.id === itemId);
@@ -2199,14 +2329,13 @@ export default function App() {
                       ing.stock -= need;
                     }
                     const nowIso = new Date().toISOString();
+                    nextIngredients.forEach((ig) => syncDoc('ingredients', ig.id, { ...ig, updatedAt: nowIso }));
+                    const updatedItem = { ...target, batch_stock: (target.batch_stock || 0) + qty, updatedAt: nowIso };
+                    syncDoc('items', itemId, updatedItem);
                     setState((prev) => ({
                       ...prev,
-                      ingredients: nextIngredients,
-                      items: prev.items.map((it) =>
-                        it.id === itemId
-                          ? { ...it, batch_stock: (it.batch_stock || 0) + qty, updatedAt: nowIso }
-                          : it
-                      ),
+                      ingredients: nextIngredients.map((ig) => ({ ...ig, updatedAt: nowIso })),
+                      items: prev.items.map((it) => (it.id === itemId ? updatedItem : it)),
                       stockLogs: [
                         {
                           id: `sl_${Date.now()}`,
@@ -2238,51 +2367,52 @@ export default function App() {
                         ? payload.fixedPrice
                         : Math.round(normalTotal * (1 - payload.discountPct / 100));
 
-                    setState((prev) => {
-                      if (payload.id) {
-                        return {
-                          ...prev,
-                          items: prev.items.map((it) =>
-                            it.id === payload.id
-                              ? {
-                                  ...it,
-                                  name: payload.name,
-                                  category: payload.category,
-                                  station: payload.station,
-                                  sell_price: finalPrice,
-                                  bundle_pricing_mode: payload.pricingMode,
-                                  bundle_discount_pct: payload.discountPct,
-                                  bundle_items: payload.bundle_items,
-                                  imageUrl: payload.imageUrl,
-                                  updatedAt: nowIso,
-                                }
-                              : it
-                          ),
-                        };
-                      }
-                      const newBundle: MenuItem = {
-                        id: `bnd_${Date.now()}`,
-                        name: payload.name,
-                        sku: `BND-${prev.items.length + 1}`,
-                        barcode: '',
-                        category: payload.category,
-                        station: payload.station,
-                        stock_type: 'bundle',
-                        unit: 'paket',
-                        sell_price: finalPrice,
-                        stock: 0,
-                        min_stock: 0,
-                        batch_stock: 0,
-                        avg_cost_per_unit: 0,
-                        recipe: [],
-                        bundle_pricing_mode: payload.pricingMode,
-                        bundle_discount_pct: payload.discountPct,
-                        bundle_items: payload.bundle_items,
-                        imageUrl: payload.imageUrl,
-                        updatedAt: nowIso,
-                      };
-                      return { ...prev, items: [newBundle, ...prev.items] };
-                    });
+                    if (payload.id) {
+                      const current = stateRef.current.items.find((it) => it.id === payload.id);
+                      const updated = current
+                        ? {
+                            ...current,
+                            name: payload.name,
+                            category: payload.category,
+                            station: payload.station,
+                            sell_price: finalPrice,
+                            bundle_pricing_mode: payload.pricingMode,
+                            bundle_discount_pct: payload.discountPct,
+                            bundle_items: payload.bundle_items,
+                            imageUrl: payload.imageUrl,
+                            updatedAt: nowIso,
+                          }
+                        : null;
+                      if (updated) syncDoc('items', updated.id, updated);
+                      setState((prev) => ({
+                        ...prev,
+                        items: prev.items.map((it) => (it.id === payload.id && updated ? updated : it)),
+                      }));
+                      return;
+                    }
+                    const newBundle: MenuItem = {
+                      id: `bnd_${Date.now()}`,
+                      name: payload.name,
+                      sku: `BND-${state.items.length + 1}`,
+                      barcode: '',
+                      category: payload.category,
+                      station: payload.station,
+                      stock_type: 'bundle',
+                      unit: 'paket',
+                      sell_price: finalPrice,
+                      stock: 0,
+                      min_stock: 0,
+                      batch_stock: 0,
+                      avg_cost_per_unit: 0,
+                      recipe: [],
+                      bundle_pricing_mode: payload.pricingMode,
+                      bundle_discount_pct: payload.discountPct,
+                      bundle_items: payload.bundle_items,
+                      imageUrl: payload.imageUrl,
+                      updatedAt: nowIso,
+                    };
+                    syncDoc('items', newBundle.id, newBundle);
+                    setState((prev) => ({ ...prev, items: [newBundle, ...prev.items] }));
                   },
                   onSavePromo: (payload) => {
                     setState((prev) => {
@@ -2335,6 +2465,7 @@ export default function App() {
                           const diff = e.physicalStock - ing.stock;
                           ing.stock = e.physicalStock;
                           ing.updatedAt = nowIso;
+                          syncDoc('ingredients', ing.id, ing);
                           logs.push({
                             id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                             targetType: 'ingredient',
@@ -2355,6 +2486,7 @@ export default function App() {
                           const diff = e.physicalStock - it.stock;
                           it.stock = e.physicalStock;
                           it.updatedAt = nowIso;
+                          syncDoc('items', it.id, it);
                           logs.push({
                             id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                             targetType: 'finished',
@@ -2413,6 +2545,17 @@ export default function App() {
               taxMode?: TaxMode;
             }
           ) => {
+            const nowIso = new Date().toISOString();
+            const current = stateRef.current.items.find((i) => i.id === itemId);
+            if (current) {
+              syncDoc('items', itemId, {
+                ...current,
+                sell_price: updates.sell_price,
+                channel_pricing: updates.channel_pricing,
+                taxMode: updates.taxMode,
+                updatedAt: nowIso,
+              });
+            }
             setState((prev) => ({
               ...prev,
               items: prev.items.map((i) =>
@@ -2422,7 +2565,7 @@ export default function App() {
                       sell_price: updates.sell_price,
                       channel_pricing: updates.channel_pricing,
                       taxMode: updates.taxMode,
-                      updatedAt: new Date().toISOString(),
+                      updatedAt: nowIso,
                     }
                   : i
               ),
