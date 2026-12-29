@@ -1,262 +1,326 @@
-import { initializeApp, getApp, getApps, type FirebaseApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, type FirebaseOptions } from 'firebase/app';
 import {
-  getFirestore,
+  collection,
   doc,
+  getDocFromServer,
+  getDocs,
+  getFirestore,
+  onSnapshot,
   setDoc,
-  serverTimestamp,
-  type Firestore,
+  type Unsubscribe,
 } from 'firebase/firestore';
+import { enqueueOfflineMutation, getOfflineQueue, markQueueSynced } from './db';
 
-const env = import.meta.env as Record<string, string | undefined>;
+const firebaseConfig: FirebaseOptions = {
+  apiKey:
+    import.meta.env.VITE_FIREBASE_API_KEY ||
+    'AIzaSyB0GrIEvjBydQ2rlhZoFlNbPzue1E3nUjo',
+  authDomain:
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'irama-kopi-dev.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'irama-kopi-dev',
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
+    'irama-kopi-dev.firebasestorage.app',
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '190889016601',
+  appId:
+    import.meta.env.VITE_FIREBASE_APP_ID ||
+    '1:190889016601:web:231ccc49ff4bf78a861988',
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-0E9RHEHF1V',
+};
 
-export interface FirebaseConfigInput {
-  apiKey: string;
-  authDomain?: string;
-  projectId: string;
-  appId?: string;
+export const firebaseApp =
+  getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+export const db = getFirestore(firebaseApp);
+
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId ?? 'irama-kopi-dev';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
 }
 
-function pickConfig(prefix: 'VITE_FIREBASE_' | 'VITE_TIL_'): FirebaseConfigInput {
-  return {
-    apiKey: env[`${prefix}API_KEY`]?.trim() || '',
-    authDomain: env[`${prefix}AUTH_DOMAIN`]?.trim() || '',
-    projectId: env[`${prefix}PROJECT_ID`]?.trim() || '',
-    appId: env[`${prefix}APP_ID`]?.trim() || '',
+export interface FirestoreErrorInfo {
+  error: string;
+  code: string | null;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo: Array<{
+      providerId?: string | null;
+      email?: string | null;
+    }>;
   };
 }
 
-function isValidConfig(cfg?: Partial<FirebaseConfigInput> | null): cfg is FirebaseConfigInput {
-  return Boolean(cfg?.apiKey && cfg?.projectId && cfg?.appId);
+export type SyncErrorKind = 'offline' | 'permission' | 'quota' | 'payload' | 'unknown';
+
+export interface FriendlyFirestoreError {
+  kind: SyncErrorKind;
+  message: string;
+  info: FirestoreErrorInfo;
 }
 
-const primaryConfig = pickConfig('VITE_FIREBASE_');
-const tilConfig = pickConfig('VITE_TIL_');
-
-export const isFirebaseConfigured = isValidConfig(tilConfig) || isValidConfig(primaryConfig);
-
-let defaultApp: FirebaseApp | null = null;
-let defaultDb: Firestore | null = null;
-
-export function getFirebaseApp(): FirebaseApp | null {
-  if (typeof window === 'undefined') return null;
-  const cfg = isValidConfig(primaryConfig) ? primaryConfig : tilConfig;
-  if (!isValidConfig(cfg)) return null;
-
-  if (defaultApp) return defaultApp;
-
-  const existing = getApps().find((a) => a.name === '[DEFAULT]');
-  if (existing) {
-    defaultApp = existing;
-    return defaultApp;
-  }
-
-  try {
-    defaultApp = getApp();
-    return defaultApp;
-  } catch {
-    defaultApp = initializeApp({
-      apiKey: cfg.apiKey,
-      authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
-      projectId: cfg.projectId,
-      appId: cfg.appId,
-    });
-    return defaultApp;
-  }
-}
-
-export function getFirestoreDb(): Firestore | null {
-  const app = getFirebaseApp();
-  if (!app) return null;
-  if (!defaultDb) {
-    defaultDb = getFirestore(app);
-  }
-  return defaultDb;
-}
-
-let tilApp: FirebaseApp | null = null;
-let tilDb: Firestore | null = null;
-
-export function getTakeItLabFirestoreDb(
-  overrideConfig?: Partial<FirebaseConfigInput>
-): Firestore | null {
-  if (typeof window === 'undefined') return null;
-  const cfg = isValidConfig(overrideConfig) ? overrideConfig : tilConfig;
-  if (!isValidConfig(cfg)) return null;
-
-  if (!tilApp) {
-    const appName = 'take-it-lab-bridge';
-    const existing = getApps().find((a) => a.name === appName);
-    tilApp =
-      existing ??
-      initializeApp(
-        {
-          apiKey: cfg.apiKey,
-          authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
-          projectId: cfg.projectId,
-          appId: cfg.appId,
-        },
-        appName
-      );
-  }
-
-  if (!tilDb) {
-    tilDb = getFirestore(tilApp);
-  }
-  return tilDb;
-}
-
-export interface OfflineMutationItem {
-  id: string;
+export interface TenantMutationInput {
   tenantId: string;
   collectionName: string;
   docId: string;
   payload: Record<string, unknown>;
-  createdAt: string;
-  attempts: number;
-  lastError?: string;
 }
 
-export interface FlushOfflineQueueResult {
+export interface FlushQueueResult {
   syncedCount: number;
   remainingCount: number;
-  lastError?: string;
   message?: string;
+  lastError?: string;
 }
 
-const QUEUE_STORAGE_KEY = 'kasir_in_offline_mutation_queue_v1';
-
-function readQueue(): OfflineMutationItem[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(QUEUE_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as OfflineMutationItem[]) : [];
-  } catch {
-    return [];
+export function extractFirebaseErrorCode(error: unknown): string | null {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : null;
   }
+  return null;
 }
 
-function writeQueue(items: OfflineMutationItem[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    // Abaikan error storage penuh
-  }
-}
-
-export async function queueTenantMutation(input: {
-  tenantId: string;
-  collectionName: string;
-  docId: string;
-  payload: Record<string, unknown>;
-}): Promise<OfflineMutationItem> {
-  const item: OfflineMutationItem = {
-    id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    tenantId: input.tenantId,
-    collectionName: input.collectionName,
-    docId: input.docId,
-    payload: input.payload,
-    createdAt: new Date().toISOString(),
-    attempts: 0,
+export function buildFirestoreErrorInfo(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FirestoreErrorInfo {
+  return {
+    error: error instanceof Error ? error.message : String(error),
+    code: extractFirebaseErrorCode(error),
+    authInfo: {
+      userId: null,
+      email: null,
+      emailVerified: null,
+      isAnonymous: null,
+      tenantId: null,
+      providerInfo: [],
+    },
+    operationType,
+    path,
   };
-
-  const queue = readQueue();
-  queue.push(item);
-  writeQueue(queue);
-  return item;
 }
 
-function resolveDbForTenant(tenantId: string): Firestore | null {
-  if (tenantId.includes('take-it-lab') || isValidConfig(tilConfig)) {
-    return getTakeItLabFirestoreDb();
-  }
-  return getFirestoreDb();
-}
+export function classifyFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FriendlyFirestoreError {
+  const info = buildFirestoreErrorInfo(error, operationType, path);
+  const code = (info.code ?? '').toLowerCase();
+  const msg = info.error.toLowerCase();
 
-export async function flushOfflineQueue(
-  tenantId?: string
-): Promise<FlushOfflineQueueResult> {
-  const targetTenant = tenantId || 'take-it-lab-main';
-  const db = resolveDbForTenant(targetTenant);
-
-  if (!db) {
+  if (
+    code.includes('permission-denied') ||
+    msg.includes('missing or insufficient permissions')
+  ) {
     return {
-      syncedCount: 0,
-      remainingCount: readQueue().length,
-      lastError: 'Config VITE_TIL_* tidak terbaca saat build.',
-      message: 'Sinkronisasi gagal: Config VITE_TIL_* tidak terbaca saat build.',
+      kind: 'permission',
+      message: `Akses Cloud Firestore (${FIREBASE_PROJECT_ID}) belum diizinkan oleh aturan keamanan Firebase. Perubahan tetap aman tersimpan di perangkat ini.`,
+      info,
     };
   }
 
-  // Pastikan dokumen induk tenant ada agar koleksi tenants muncul di Console
+  if (code.includes('resource-exhausted') || msg.includes('quota exceeded')) {
+    return {
+      kind: 'quota',
+      message:
+        'Kuota harian Cloud Firestore sedang penuh. Data tetap tersimpan di perangkat ini dan akan pulih saat kuota direset.',
+      info,
+    };
+  }
+
+  if (
+    code.includes('invalid-argument') &&
+    (msg.includes('exceeds the maximum allowed size') || msg.includes('too large'))
+  ) {
+    return {
+      kind: 'payload',
+      message:
+        'Ukuran data terlalu besar untuk dikirim ke database. Coba gunakan foto menu yang lebih kecil.',
+      info,
+    };
+  }
+
+  if (
+    code.includes('unavailable') ||
+    code.includes('deadline-exceeded') ||
+    code.includes('failed-precondition') ||
+    msg.includes('the client is offline') ||
+    msg.includes('could not reach cloud firestore') ||
+    msg.includes('network')
+  ) {
+    return {
+      kind: 'offline',
+      message:
+        'Koneksi ke Cloud Firestore sedang terganggu. Data tetap tersimpan di perangkat ini dan akan dikirim otomatis saat kembali online.',
+      info,
+    };
+  }
+
+  return {
+    kind: 'unknown',
+    message:
+      'Sebagian perubahan belum terkirim ke Cloud Firestore. Data aman di perangkat ini—silakan coba kirim ulang.',
+    info,
+  };
+}
+
+/**
+ * Mencatat error Firestore dengan format JSON terstruktur dan mengembalikan
+ * pesan ramah berbahasa Indonesia agar UI tidak pernah macet atau gelap.
+ */
+export function reportFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FriendlyFirestoreError {
+  const classified = classifyFirestoreError(error, operationType, path);
+  console.error('Firestore Error: ', JSON.stringify(classified.info));
+  return classified;
+}
+
+/**
+ * Validasi awal koneksi ke server Cloud Firestore saat aplikasi dimuat.
+ * Jika aturan keamanan menolak `test/connection`, server tetap dianggap terjangkau.
+ */
+export async function testFirestoreConnection(): Promise<{
+  reachable: boolean;
+  offline: boolean;
+}> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return { reachable: true, offline: false };
+  } catch (error) {
+    const code = (extractFirebaseErrorCode(error) ?? '').toLowerCase();
+    const message = error instanceof Error ? error.message.toLowerCase() : '';
+    if (
+      code.includes('permission-denied') ||
+      message.includes('missing or insufficient permissions')
+    ) {
+      return { reachable: true, offline: false };
+    }
+    if (
+      message.includes('the client is offline') ||
+      code.includes('unavailable') ||
+      code.includes('deadline-exceeded')
+    ) {
+      console.error(
+        'Firestore connection check: client is offline. Periksa koneksi internet atau konfigurasi Firebase.'
+      );
+      return { reachable: false, offline: true };
+    }
+    return { reachable: true, offline: false };
+  }
+}
+
+export async function queueTenantMutation(input: TenantMutationInput): Promise<void> {
+  const path = `tenants/${input.tenantId}/${input.collectionName}/${input.docId}`;
+  const normalizedPayload = {
+    ...input.payload,
+    updatedAt:
+      typeof input.payload.updatedAt === 'string'
+        ? input.payload.updatedAt
+        : new Date().toISOString(),
+  };
+
   try {
     await setDoc(
-      doc(db, 'tenants', targetTenant),
-      {
-        tenantId: targetTenant,
-        updatedAt: serverTimestamp(),
-      },
+      doc(db, 'tenants', input.tenantId, input.collectionName, input.docId),
+      normalizedPayload,
       { merge: true }
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return {
-      syncedCount: 0,
-      remainingCount: readQueue().length,
-      lastError: msg,
-      message: `Sinkronisasi gagal: ${msg}`,
-    };
+    reportFirestoreError(err, OperationType.WRITE, path);
+    await enqueueOfflineMutation({
+      tenantId: input.tenantId,
+      collection: input.collectionName,
+      docId: input.docId,
+      payload: normalizedPayload,
+    });
   }
+}
 
-  const queue = readQueue();
-  if (queue.length === 0) {
-    return {
-      syncedCount: 1,
-      remainingCount: 0,
-      message: `Tenant ${targetTenant} tersinkron ke Firestore.`,
-    };
+export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueResult> {
+  const queue = await getOfflineQueue();
+  const pending = queue.filter((q) => !q.synced);
+  if (pending.length === 0) {
+    return { syncedCount: 0, remainingCount: 0, message: 'Antrean offline kosong.' };
   }
 
   let syncedCount = 0;
+  const syncedIds: string[] = [];
   let lastError: string | undefined;
-  const remaining: OfflineMutationItem[] = [];
 
-  for (const item of queue) {
-    if (tenantId && item.tenantId !== tenantId) {
-      remaining.push(item);
-      continue;
-    }
-
+  for (const entry of pending) {
+    const targetTenant = entry.tenantId || tenantId;
+    const path = `tenants/${targetTenant}/${entry.collection}/${entry.docId}`;
     try {
-      const ref = doc(db, 'tenants', item.tenantId, item.collectionName, item.docId);
-      await setDoc(ref, { ...item.payload, syncedAt: serverTimestamp() }, { merge: true });
+      await setDoc(
+        doc(db, 'tenants', targetTenant, entry.collection, entry.docId),
+        entry.payload,
+        { merge: true }
+      );
       syncedCount += 1;
+      syncedIds.push(entry.id);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err || 'Gagal sync');
-      lastError = msg;
-      remaining.push({
-        ...item,
-        attempts: item.attempts + 1,
-        lastError: msg,
-      });
+      const friendly = reportFirestoreError(err, OperationType.WRITE, path);
+      lastError = friendly.message;
     }
   }
 
-  writeQueue(remaining);
-
-  const remainingCount = tenantId
-    ? remaining.filter((i) => i.tenantId === tenantId).length
-    : remaining.length;
+  if (syncedIds.length > 0) {
+    await markQueueSynced(syncedIds);
+  }
 
   return {
     syncedCount,
-    remainingCount,
+    remainingCount: pending.length - syncedCount,
     lastError,
-    message:
-      lastError && syncedCount === 0
-        ? `Sinkronisasi gagal: ${lastError}`
-        : `Tersinkron ${syncedCount} data, sisa ${remainingCount} antrean.`,
   };
+}
+
+export function subscribeTenantCollection<T extends { id: string; updatedAt?: string }>(
+  tenantId: string,
+  collectionName: 'items' | 'ingredients',
+  onData: (rows: T[]) => void,
+  onError?: (msg: string) => void
+): Unsubscribe {
+  const colRef = collection(db, 'tenants', tenantId, collectionName);
+  return onSnapshot(
+    colRef,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+      onData(rows);
+    },
+    (err) => {
+      const friendly = reportFirestoreError(
+        err,
+        OperationType.LIST,
+        `tenants/${tenantId}/${collectionName}`
+      );
+      onError?.(friendly.message);
+    }
+  );
+}
+
+export async function pullTenantCollection<T extends { id: string; updatedAt?: string }>(
+  tenantId: string,
+  collectionName: 'items' | 'ingredients'
+): Promise<T[]> {
+  const snap = await getDocs(collection(db, 'tenants', tenantId, collectionName));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
 }
